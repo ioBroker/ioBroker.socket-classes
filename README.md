@@ -1071,7 +1071,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.12.1 (2026-11-30)
 - (@GermanBluefox) Improved authentication
 
 ### 2.12.0 (2026-11-30)
