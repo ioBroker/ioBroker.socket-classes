@@ -275,7 +275,7 @@ describe('SocketCommon __getUserFromSocket', () => {
         const { socket } = createSocket({ headers: { authorization: `Basic ${basic}` } });
 
         const result = await getUser(common, socket);
-        deepStrictEqual(result, { err: null, user: 'admin', exp: 0 });
+        deepStrictEqual(result, { err: null, user: 'system.user.admin', exp: 0 });
         deepStrictEqual(adapter.calls.checkPassword, [{ user: 'admin', pass: 'pa:ss' }]);
     });
 
@@ -284,18 +284,27 @@ describe('SocketCommon __getUserFromSocket', () => {
         const common = new WsSocketCommon({ auth: true }, adapter);
         const { socket } = createSocket({ query: { user: 'admin', pass: 'pa:ss' } });
 
-        strictEqual((await getUser(common, socket)).user, 'admin');
+        strictEqual((await getUser(common, socket)).user, 'system.user.admin');
     });
 
-    it('rejects a wrong password without logging the whole password', async () => {
+    it('rejects a wrong password without logging any part of it', async () => {
         const adapter = createAdapter();
         const common = new WsSocketCommon({ auth: true }, adapter);
         const { socket } = createSocket({ query: { user: 'admin', pass: 'wrongPassword' } });
 
         const result = await getUser(common, socket);
         strictEqual(result.err, 'unknown user');
-        strictEqual(adapter.logs.warn.length, 1);
-        ok(!adapter.logs.warn[0].includes('wrongPassword'), 'password must not be logged');
+        deepStrictEqual(adapter.logs.warn, ['Invalid password or user name: admin. Wrong attempts: 1']);
+    });
+
+    it('answers with the ID that checkPassword resolved a display name to', async () => {
+        const adapter = createAdapter({
+            checkPassword: (user, pass, cb) => cb(user === 'Max Mustermann' && pass === 'pw', 'system.user.max'),
+        });
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        const { socket } = createSocket({ query: { user: 'Max Mustermann', pass: 'pw' } });
+
+        strictEqual((await getUser(common, socket)).user, 'system.user.max');
     });
 
     it('refuses Basic auth and query credentials of a user with two-factor authentication', async () => {
@@ -323,6 +332,34 @@ describe('SocketCommon __getUserFromSocket', () => {
         strictEqual((await getUser(common, socket)).err, 'unknown user');
     });
 
+    it('refuses the password login if the user object does not exist', async () => {
+        const adapter = createAdapter({ getForeignObjectAsync: () => Promise.resolve(null) });
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        const { socket } = createSocket({ query: { user: 'admin', pass: 'pa:ss' } });
+
+        strictEqual((await getUser(common, socket)).err, 'unknown user');
+    });
+
+    it('checks the second factor of the user a display name belongs to', async () => {
+        // js-controller accepts the display name; the object with this name in the ID does not exist,
+        // so a check with the typed name would find no second factor
+        const adapter = createAdapter({
+            checkPassword: (user, pass, cb) => cb(user === 'Max Mustermann' && pass === 'pw', 'system.user.max'),
+        });
+        adapter.users['system.user.max'] = { externalAuthentication: { totp: { secret: 'encrypted' } } };
+        const read = [];
+        const getForeignObjectAsync = adapter.getForeignObjectAsync;
+        adapter.getForeignObjectAsync = id => {
+            read.push(id);
+            return getForeignObjectAsync(id);
+        };
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        const { socket } = createSocket({ query: { user: 'Max Mustermann', pass: 'pw' } });
+
+        strictEqual((await getUser(common, socket)).err, 'unknown user');
+        deepStrictEqual(read, ['system.user.max']);
+    });
+
     it('does not check the password if user or password are missing', async () => {
         const adapter = createAdapter();
         const common = new WsSocketCommon({ auth: true }, adapter);
@@ -340,6 +377,142 @@ describe('SocketCommon __getUserFromSocket', () => {
 
         strictEqual((await getUser(common, socket)).err, 'Cannot detect user');
         strictEqual(adapter.calls.checkPassword.length, 0);
+    });
+});
+
+describe('SocketCommon _checkPasswordLogin', () => {
+    const realNow = Date.now;
+    let now;
+
+    beforeEach(() => {
+        now = realNow();
+        Date.now = () => now;
+    });
+
+    afterEach(() => {
+        Date.now = realNow;
+    });
+
+    /** Some wrong passwords for the user */
+    async function fail(common, times, user) {
+        for (let i = 0; i < times; i++) {
+            strictEqual(await common._checkPasswordLogin(user || 'admin', 'wrong'), null);
+        }
+    }
+
+    it('lets the first 4 wrong passwords pass without blocking', async () => {
+        const common = new WsSocketCommon({ auth: true }, createAdapter());
+        await fail(common, 4);
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('blocks the user for 1 minute after 5 wrong passwords, even with the right password', async () => {
+        const adapter = createAdapter();
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        await fail(common, 5);
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), null);
+        ok(adapter.logs.warn.includes('Too many wrong passwords for "admin". Try again in 1 minute.'));
+
+        now += 60_001;
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('does not count wrong passwords while the user is blocked', async () => {
+        const common = new WsSocketCommon({ auth: true }, createAdapter());
+        await fail(common, 5);
+        await fail(common, 10);
+
+        now += 60_001;
+        // still the 6th error, which blocks for 1 minute and not for 10
+        await fail(common, 1);
+        now += 60_001;
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('blocks longer with more wrong passwords', async () => {
+        const adapter = createAdapter();
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        for (let i = 0; i < 15; i++) {
+            await fail(common, 1);
+            // wait until the block is over, so that every error is counted
+            now += 3_600_001;
+        }
+        now -= 3_600_001;
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), null);
+        ok(adapter.logs.warn.includes('Too many wrong passwords for "admin". Try again in 60 minutes.'));
+    });
+
+    it('forgets the wrong passwords after a successful login', async () => {
+        const common = new WsSocketCommon({ auth: true }, createAdapter());
+        await fail(common, 4);
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+        await fail(common, 4);
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('counts the wrong passwords of a display name for the user it belongs to', async () => {
+        const adapter = createAdapter({
+            checkPassword: (user, pass, cb) => {
+                const id = user === 'Administrator' ? 'system.user.admin' : `system.user.${user.toLowerCase()}`;
+                cb(id === 'system.user.admin' && pass === 'pa:ss', id);
+            },
+        });
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        await fail(common, 3, 'Administrator');
+        await fail(common, 2, 'ADMIN');
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), null);
+    });
+
+    it('blocks every user on its own', async () => {
+        const common = new WsSocketCommon({ auth: true }, createAdapter());
+        await fail(common, 5, 'user1');
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('forgets the wrong passwords of a user after a day', async () => {
+        const common = new WsSocketCommon({ auth: true }, createAdapter());
+        await fail(common, 4);
+        now += SocketCommon.LOGIN_ERRORS_FORGET_MS + 1;
+        // the next error of another user cleans up
+        await fail(common, 1, 'user1');
+        await fail(common, 1);
+
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+    });
+
+    it('forgets the oldest users if too many are remembered', async () => {
+        const max = SocketCommon.LOGIN_ERRORS_MAX_USERS;
+        SocketCommon.LOGIN_ERRORS_MAX_USERS = 2;
+        try {
+            const common = new WsSocketCommon({ auth: true }, createAdapter());
+            await fail(common, 5);
+            await fail(common, 1, 'user1');
+            await fail(common, 1, 'user2');
+
+            strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
+        } finally {
+            SocketCommon.LOGIN_ERRORS_MAX_USERS = max;
+        }
+    });
+
+    it('refuses the login without counting an error if the password cannot be checked', async () => {
+        let broken = true;
+        const adapter = createAdapter({
+            checkPassword: (_user, _pass, cb) => (broken ? Promise.reject(new Error('no db')) : cb(true)),
+        });
+        const common = new WsSocketCommon({ auth: true }, adapter);
+        for (let i = 0; i < 6; i++) {
+            strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), null);
+        }
+        ok(adapter.logs.error.some(text => text.includes('no db')));
+
+        broken = false;
+        strictEqual(await common._checkPasswordLogin('admin', 'pa:ss'), 'system.user.admin');
     });
 });
 

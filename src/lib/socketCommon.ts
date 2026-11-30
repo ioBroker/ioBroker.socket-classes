@@ -111,8 +111,19 @@ export class SocketCommon {
      * access token cookie as it is now, which the admin page has renewed in the meantime.
      */
     static EXPIRED_SESSION_CLOSE_MS = 60_000;
+    /** Wrong passwords of a user that are free; after them the login of this user is blocked for a while */
+    static LOGIN_FREE_ERRORS = 4;
+    /** Wrong passwords of a user are forgotten after this time without a new one */
+    static LOGIN_ERRORS_FORGET_MS = 24 * 3_600_000;
+    /** At most so many users with wrong passwords are remembered; the oldest are forgotten first */
+    static LOGIN_ERRORS_MAX_USERS = 10_000;
 
     protected server: SocketIO | null = null;
+    /**
+     * Wrong passwords by user ID: how many, and when the last one came. The order of the map is the order of
+     * the last error, so that the oldest entries are at the beginning.
+     */
+    #loginErrors = new Map<string, { errors: number; time: number }>();
     /** When each socket was last asked to refresh its expired token */
     #reauthenticateRequested = new WeakMap<object, number>();
     /**
@@ -270,29 +281,13 @@ export class SocketCommon {
 
             if (user && typeof user === 'string' && pass && typeof pass === 'string') {
                 // Authentication by user/password
-                void this.adapter.checkPassword(user, pass, async res => {
-                    // Here no code of a second factor can be sent, so a user with one cannot log in this way
-                    if (res && (await this.#hasSecondFactor(user))) {
-                        this.adapter.log.warn(
-                            `The user "${user}" uses two-factor authentication and cannot log in with the password alone`,
-                        );
-                        callback('unknown user');
-                        return;
-                    }
-                    if (res) {
-                        this.adapter.log.debug(`Logged in: ${user}`);
-                        if (typeof callback === 'function') {
-                            callback(null, user, 0);
-                        } else {
-                            this.adapter.log.warn('[_getUserFromSocket] Invalid callback');
-                        }
+                void this._checkPasswordLogin(user, pass).then(userId => {
+                    if (typeof callback !== 'function') {
+                        this.adapter.log.warn('[_getUserFromSocket] Invalid callback');
+                    } else if (userId) {
+                        callback(null, userId, 0);
                     } else {
-                        this.adapter.log.warn(`Invalid password or user name: ${user}, ${pass[0]}***(${pass.length})`);
-                        if (typeof callback === 'function') {
-                            callback('unknown user');
-                        } else {
-                            this.adapter.log.warn('[_getUserFromSocket] Invalid callback');
-                        }
+                        callback('unknown user');
                     }
                 });
             } else {
@@ -304,19 +299,129 @@ export class SocketCommon {
     }
 
     /**
-     * Whether the user switched on the two-factor authentication of `@iobroker/webserver` (an authenticator app).
-     * If the user object cannot be read, the answer is yes: better no login than a login without the second factor.
+     * Login with user name and password alone, where no code of a second factor can be sent (basic
+     * authentication, password in the URL). Used by `__getUserFromSocket` and by transports with an own login.
+     *
+     * The login is refused
+     * - for a user with the two-factor authentication of `@iobroker/webserver`,
+     * - after too many wrong passwords of the user for a while, like the login of `@iobroker/webserver`:
+     *   5-6 errors 1 minute, 7-9 errors 3 minutes, 10-14 errors 10 minutes, then 1 hour.
+     *
+     * The caller answers every refusal the same way, so the client does not learn whether the password was right.
+     *
+     * @param user user name, display name or ID
+     * @param pass password
+     * @returns the ID of the user (`system.user.…`), or null if the login is refused
+     */
+    protected async _checkPasswordLogin(user: string, pass: string): Promise<string | null> {
+        let success: boolean;
+        let resolvedId: string | undefined;
+        try {
+            [success, resolvedId] = await new Promise<[boolean, string | undefined]>((resolve, reject) => {
+                Promise.resolve(
+                    this.adapter.checkPassword(user, pass, (res: boolean, id?: string): void => resolve([!!res, id])),
+                ).catch(reject);
+            });
+        } catch (e) {
+            this.adapter.log.error(`Cannot check the password of "${user}": ${e}`);
+            return null;
+        }
+        // js-controller also accepts the display name and reports the ID it found: everything below must use
+        // this ID, or the check of the second factor and the permissions would be about another user
+        const userId = SocketCommon.#toUserId(resolvedId || user);
+
+        // The password is checked first, so that a blocked user gets the same answer for a right and a wrong one
+        const minutes = this.#getBlockedMinutes(userId);
+        if (minutes) {
+            this.adapter.log.warn(
+                `Too many wrong passwords for "${user}". Try again in ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`,
+            );
+            return null;
+        }
+        if (!success) {
+            const errors = this.#countLoginError(userId);
+            this.adapter.log.warn(`Invalid password or user name: ${user}. Wrong attempts: ${errors}`);
+            return null;
+        }
+        // Here no code of a second factor can be sent, so a user with one cannot log in this way
+        if (await this.#hasSecondFactor(userId)) {
+            this.adapter.log.warn(
+                `The user "${user}" uses two-factor authentication and cannot log in with the password alone`,
+            );
+            return null;
+        }
+        this.#loginErrors.delete(userId);
+        this.adapter.log.debug(`Logged in: ${user}`);
+        return userId;
+    }
+
+    /**
+     * The ID of a user (`system.user.…`) from a name or ID, in lower case as js-controller stores it
      *
      * @param user user name or ID
      */
-    async #hasSecondFactor(user: string): Promise<boolean> {
-        const id = `system.user.${user.replace(/^system\.user\./, '').toLowerCase()}`;
+    static #toUserId(user: string): string {
+        return `system.user.${user.replace(/^system\.user\./, '').toLowerCase()}`;
+    }
+
+    /**
+     * Minutes the user still has to wait after too many wrong passwords, or 0
+     *
+     * @param userId ID of the user
+     */
+    #getBlockedMinutes(userId: string): number {
+        const entry = this.#loginErrors.get(userId);
+        if (!entry || entry.errors <= SocketCommon.LOGIN_FREE_ERRORS) {
+            return 0;
+        }
+        const wait = entry.errors < 7 ? 60_000 : entry.errors < 10 ? 180_000 : entry.errors < 15 ? 600_000 : 3_600_000;
+        const passed = Date.now() - entry.time;
+        return passed < wait ? Math.max(1, Math.ceil((wait - passed) / 60_000)) : 0;
+    }
+
+    /**
+     * Remember a wrong password of the user
+     *
+     * @param userId ID of the user
+     * @returns the number of wrong passwords of this user
+     */
+    #countLoginError(userId: string): number {
+        const now = Date.now();
+        const errors = (this.#loginErrors.get(userId)?.errors || 0) + 1;
+        // deleted and set again, so that the entry moves to the end of the map
+        this.#loginErrors.delete(userId);
+        // forget old entries, and the oldest ones if there are too many, so that the map cannot grow without end
+        for (const [id, entry] of this.#loginErrors) {
+            if (
+                now - entry.time <= SocketCommon.LOGIN_ERRORS_FORGET_MS &&
+                this.#loginErrors.size < SocketCommon.LOGIN_ERRORS_MAX_USERS
+            ) {
+                break;
+            }
+            this.#loginErrors.delete(id);
+        }
+        this.#loginErrors.set(userId, { errors, time: now });
+        return errors;
+    }
+
+    /**
+     * Whether the user switched on the two-factor authentication of `@iobroker/webserver` (an authenticator app).
+     * If the user object cannot be read or does not exist, the answer is yes: better no login than a login without
+     * the second factor.
+     *
+     * @param userId ID of the user, as `checkPassword` reported it
+     */
+    async #hasSecondFactor(userId: string): Promise<boolean> {
         try {
-            const obj = await this.adapter.getForeignObjectAsync(id);
-            const totp = obj?.common?.externalAuthentication?.totp as { secret?: string } | undefined;
+            const obj = await this.adapter.getForeignObjectAsync(userId);
+            if (!obj?.common) {
+                this.adapter.log.warn(`Cannot find "${userId}" to check the two-factor authentication`);
+                return true;
+            }
+            const totp = obj.common.externalAuthentication?.totp as { secret?: string } | undefined;
             return !!totp?.secret;
         } catch (e) {
-            this.adapter.log.warn(`Cannot read "${id}" to check the two-factor authentication: ${e}`);
+            this.adapter.log.warn(`Cannot read "${userId}" to check the two-factor authentication: ${e}`);
             return true;
         }
     }

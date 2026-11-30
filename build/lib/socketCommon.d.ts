@@ -93,6 +93,12 @@ export declare class SocketCommon {
      * access token cookie as it is now, which the admin page has renewed in the meantime.
      */
     static EXPIRED_SESSION_CLOSE_MS: number;
+    /** Wrong passwords of a user that are free; after them the login of this user is blocked for a while */
+    static LOGIN_FREE_ERRORS: number;
+    /** Wrong passwords of a user are forgotten after this time without a new one */
+    static LOGIN_ERRORS_FORGET_MS: number;
+    /** At most so many users with wrong passwords are remembered; the oldest are forgotten first */
+    static LOGIN_ERRORS_MAX_USERS: number;
     protected server: SocketIO | null;
     private serverMode;
     protected settings: SocketSettings;
@@ -120,6 +126,22 @@ export declare class SocketCommon {
     }): void;
     /** Get user from pure WS socket (used in `iobroker.admin` and `iobroker.ws`) */
     __getUserFromSocket(socket: WebSocketClient, callback: (error: string | null, user?: string, expirationTime?: number) => void): void;
+    /**
+     * Login with user name and password alone, where no code of a second factor can be sent (basic
+     * authentication, password in the URL). Used by `__getUserFromSocket` and by transports with an own login.
+     *
+     * The login is refused
+     * - for a user with the two-factor authentication of `@iobroker/webserver`,
+     * - after too many wrong passwords of the user for a while, like the login of `@iobroker/webserver`:
+     *   5-6 errors 1 minute, 7-9 errors 3 minutes, 10-14 errors 10 minutes, then 1 hour.
+     *
+     * The caller answers every refusal the same way, so the client does not learn whether the password was right.
+     *
+     * @param user user name, display name or ID
+     * @param pass password
+     * @returns the ID of the user (`system.user.…`), or null if the login is refused
+     */
+    protected _checkPasswordLogin(user: string, pass: string): Promise<string | null>;
     /** Get the client address from the socket */
     __getClientAddress(socket: WebSocketClient): AddressInfo;
     __updateSession(socket: WebSocketClient): boolean;
