@@ -85,6 +85,45 @@ describe('passportSocket authorize', () => {
         strictEqual(calls.storeGet.length, 0, 'must not consult the session store');
     });
 
+    it('rejects user and password in the query that checkUser refused', () => {
+        const { auth, calls } = createAuth({
+            checkUser: (_user, _pass, callback) => callback(null, { logged_in: false }),
+        });
+        const request = { url: '/?sid=1&user=tester&pass=wrong', headers: {} };
+
+        passportSocket(auth)(request, () => {});
+
+        strictEqual(calls.succeeded.length, 0, 'must not authorize');
+        strictEqual(calls.failed[0], 'Wrong user or password');
+        ok(!request.user?.logged_in, 'the request must not look logged in');
+    });
+
+    it('takes the user that checkUser reported, not the name of the query', () => {
+        const { auth, calls } = createAuth({
+            checkUser: (_user, _pass, callback) => callback(null, { logged_in: true, user: 'max' }),
+        });
+        const request = { url: '/?sid=1&user=Max%20Mustermann&pass=secret', headers: {} };
+
+        passportSocket(auth)(request, () => {});
+
+        strictEqual(calls.succeeded.length, 1, 'must authorize');
+        strictEqual(request.user.user, 'max');
+        strictEqual(request.user.logged_in, true);
+    });
+
+    it('rejects basic authentication that checkUser refused', () => {
+        const { auth, calls } = createAuth({
+            checkUser: (_user, _pass, callback) => callback(null, { logged_in: false }),
+        });
+        const basic = Buffer.from('tester:wrong').toString('base64');
+        const request = { url: '/?sid=1', headers: { authentication: `Basic ${basic}` } };
+
+        passportSocket(auth)(request, () => {});
+
+        strictEqual(calls.succeeded.length, 0, 'must not authorize');
+        strictEqual(calls.failed[0], 'Wrong user or password');
+    });
+
     it('decodes url-encoded user and password from the query before checking them', () => {
         const received = {};
         const { auth, calls } = createAuth({

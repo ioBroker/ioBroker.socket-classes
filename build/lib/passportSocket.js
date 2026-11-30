@@ -67,9 +67,11 @@ function authenticate(auth, extendedReq, accept) {
             if (!result) {
                 return auth.fail(extendedReq, 'User not found', false, accept);
             }
-            extendedReq.user = result;
-            extendedReq.user.user = extendedReq.query.user;
-            extendedReq.user.logged_in = true;
+            if (!result.logged_in) {
+                return auth.fail(extendedReq, 'Wrong user or password', false, accept);
+            }
+            // `checkUser` knows the ID of the user, the query may hold the display name
+            extendedReq.user = { logged_in: true, user: result.user || extendedReq.query.user };
             auth.success(extendedReq, accept);
         });
     }
@@ -142,9 +144,11 @@ function authenticate(auth, extendedReq, accept) {
                 if (!result) {
                     return auth.fail(extendedReq, 'User not found', false, accept);
                 }
-                extendedReq.user = result;
-                extendedReq.user.user = username;
-                extendedReq.user.logged_in = true;
+                if (!result.logged_in) {
+                    return auth.fail(extendedReq, 'Wrong user or password', false, accept);
+                }
+                // `checkUser` knows the ID of the user, the header may hold the display name
+                extendedReq.user = { logged_in: true, user: result.user || username };
                 auth.success(extendedReq, accept);
             });
         }
