@@ -1,6 +1,7 @@
 const { deepStrictEqual, ok, strictEqual } = require('assert');
 const { mkdirSync, rmSync, writeFileSync } = require('fs');
 const { join, normalize } = require('path');
+const zlib = require('node:zlib');
 const { mock } = require('node:test');
 const axios = require('axios');
 const { SocketCommands, SocketCommandsAdmin } = require('../build/index');
@@ -770,23 +771,20 @@ describe('SocketCommandsAdmin', () => {
 
             // Regression, fixed: the check for an absolute Windows path uses /^\W:/ instead of /^\w:/, so a path like
             // "C:\iobroker\log\iobroker" is treated as relative and prefixed with the package folder.
-            it(
-                'lists the log files of a file transport with an absolute path',
-                async () => {
-                    const { commands } = create({
-                        sendToHost: () => {},
-                        systemConfig: {
-                            log: { transport: { file1: { type: 'file', filename: `${folder}/iobroker` } } },
-                        },
-                    });
-                    const { socket } = createSocket();
+            it('lists the log files of a file transport with an absolute path', async () => {
+                const { commands } = create({
+                    sendToHost: () => {},
+                    systemConfig: {
+                        log: { transport: { file1: { type: 'file', filename: `${folder}/iobroker` } } },
+                    },
+                });
+                const { socket } = createSocket();
 
-                    const [error, list] = await call(commands, 'readLogs', socket, 'system.host.first');
+                const [error, list] = await call(commands, 'readLogs', socket, 'system.host.first');
 
-                    strictEqual(error, undefined);
-                    strictEqual(list.length, 2);
-                },
-            );
+                strictEqual(error, undefined);
+                strictEqual(list.length, 2);
+            });
         });
 
         it('delivers an empty list if the log folder does not exist', async () => {
@@ -2089,6 +2087,102 @@ describe('SocketCommandsAdmin', () => {
             deepStrictEqual(result.native.repositories.stable.json, { _repoInfo: { stable: true } });
             strictEqual(result.native.repositories.beta.json, null);
             strictEqual(calls.getForeignObject[0][0], 'system.repositories');
+        });
+
+        describe('the repositories of js-controller 8, kept as files', () => {
+            const repoInfo = { stable: true, name: { en: 'Stable' }, repoTime: '2026-12-01T00:00:00.000Z' };
+            // not Latin-1, so a file taken for text would not survive
+            const content = () => ({
+                _repoInfo: repoInfo,
+                'hm-rpc': { name: 'hm-rpc', version: '2.0.0', extIcon: 'https://x/hm.png', desc: { ru: 'Хоматик' } },
+            });
+            const entry = (hash = 'h1') => ({
+                link: 'http://x',
+                json: null,
+                hash,
+                time: '2026-12-02T10:00:00.000Z',
+                file: 'stable.json.gz',
+                repoInfo: { ...repoInfo, repoReadTime: '2026-12-02T10:00:00.000Z' },
+                adapterCount: 1,
+            });
+            const objectsWith = stable => ({
+                'system.config': { _id: 'system.config', type: 'config', common: { activeRepo: ['stable'] } },
+                'system.repositories': {
+                    _id: 'system.repositories',
+                    type: 'config',
+                    common: { name: 'System repositories' },
+                    native: { repositories: { stable } },
+                },
+                'system.adapter.hm-rpc': { _id: 'system.adapter.hm-rpc', type: 'adapter', common: {} },
+            });
+            const files = (file = zlib.gzipSync(JSON.stringify(content()))) => ({
+                readFileAsync: (id, name) =>
+                    id === 'system.repositories.files' && name === 'stable.json.gz' && file
+                        ? Promise.resolve({ file, mimeType: 'application/octet-stream' })
+                        : Promise.reject(new Error('Not exists')),
+            });
+
+            it('answers getReducedRepository from the file without asking the host', async () => {
+                const { commands, calls } = create(files(), objectsWith(entry()));
+
+                const [error, result] = await call(commands, 'getReducedRepository', createSocket().socket, 'h', {});
+
+                strictEqual(error, null);
+                strictEqual(result['hm-rpc'].version, '2.0.0');
+                deepStrictEqual(result['hm-rpc'].desc, { ru: 'Хоматик' });
+                deepStrictEqual(result._repoInfo, repoInfo);
+                strictEqual(calls.sendToHost, undefined);
+                deepStrictEqual(calls.readFileAsync, [['system.repositories.files', 'stable.json.gz']]);
+            });
+
+            it('answers getCompactRepository from the file without asking the host', async () => {
+                const { commands, calls } = create(files(), objectsWith(entry()));
+
+                const [result] = await call(commands, 'getCompactRepository', createSocket().socket, 'h');
+
+                deepStrictEqual(result['hm-rpc'], { version: '2.0.0', icon: 'https://x/hm.png' });
+                strictEqual(calls.sendToHost, undefined);
+            });
+
+            it('reads the file once for the requests that follow each other, and again for a new content', async () => {
+                const objects = objectsWith(entry());
+                const { commands, calls } = create(files(), objects);
+
+                await call(commands, 'getCompactRepository', createSocket().socket, 'h');
+                await call(commands, 'getReducedRepository', createSocket().socket, 'h', {});
+                strictEqual(calls.readFileAsync.length, 1);
+
+                objects['system.repositories'] = objectsWith(entry('h2'))['system.repositories'];
+                await call(commands, 'getCompactRepository', createSocket().socket, 'h');
+                strictEqual(calls.readFileAsync.length, 2);
+            });
+
+            it('asks the host if the file is missing', async () => {
+                const { commands, calls } = create(
+                    {
+                        ...files(null),
+                        sendToHost: (host, command, message, cb) => cb(content()),
+                    },
+                    objectsWith(entry()),
+                );
+
+                const [error, result] = await call(commands, 'getReducedRepository', createSocket().socket, 'h', {});
+
+                strictEqual(error, null);
+                strictEqual(result['hm-rpc'].version, '2.0.0');
+                strictEqual(calls.sendToHost[0][1], 'getRepository');
+            });
+
+            it('answers getCompactSystemRepositories with repoInfo also as json._repoInfo', async () => {
+                const { commands } = create({}, objectsWith(entry()));
+
+                const [error, result] = await call(commands, 'getCompactSystemRepositories', createSocket().socket);
+
+                strictEqual(error, null);
+                deepStrictEqual(result.native.repositories.stable.json, { _repoInfo: entry().repoInfo });
+                deepStrictEqual(result.native.repositories.stable.repoInfo, entry().repoInfo);
+                strictEqual(result.native.repositories.stable.file, 'stable.json.gz');
+            });
         });
 
         describe('getCompactSystemRepositories from the objects in memory', () => {

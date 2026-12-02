@@ -22,6 +22,15 @@ export type CompactSystemRepositoryEntry = {
     link: string;
     hash?: string;
     stable?: boolean;
+    /** js-controller 8: name of the file of `system.repositories.files` with the content */
+    file?: string;
+    /** js-controller 8: `_repoInfo` of the content, with the time the host read the repository */
+    repoInfo?: {
+        stable?: boolean;
+        name?: ioBroker.StringOrTranslated;
+        repoTime?: string;
+        repoReadTime?: string;
+    };
     json: {
         _repoInfo: {
             stable?: boolean;
@@ -149,6 +158,8 @@ export declare class SocketCommandsAdmin extends SocketCommands {
     private readonly repoSideEffectTimers;
     /** Called on the next change of `system.repositories` in the objects in memory, with their timeouts */
     private readonly repoObjectWaiters;
+    /** The content read from the files of the repositories, by file, for `REPO_CONTENT_KEEP` */
+    private readonly repoContents;
     constructor(adapter: ioBroker.Adapter, updateSession?: (socket: WebSocketClient) => boolean, context?: SocketDataContext, objects?: Record<string, ioBroker.Object>, states?: Record<string, ioBroker.State>);
     start(onThresholdChanged: ((on: boolean) => void) | null): void;
     /**
