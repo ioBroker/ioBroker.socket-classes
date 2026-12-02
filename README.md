@@ -1078,7 +1078,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.13.0 (2026-12-02)
 - (@GermanBluefox) `extendObject` is available outside of admin too (web, ws, socketio), with the same `object.write` right as `setObject`. Before, these sockets never answered it, and the client waited for ever.
 
 ### 2.12.1 (2026-11-30)
