@@ -2469,6 +2469,26 @@ class SocketCommands {
                 }
             }
         };
+        /**
+         * #DOCUMENTATION objects
+         * Extend the existing object.
+         *
+         * @param socket Socket instance
+         * @param id Object ID
+         * @param obj New parts of the object, e.g., `{common: {name: 'new name'}}`
+         * @param callback Callback `(error: string | null) => void`
+         */
+        this.commands.extendObject = (socket, id, obj, callback) => {
+            if (this._checkPermissions(socket, 'extendObject', callback, id)) {
+                try {
+                    this.adapter.extendForeignObject(id, obj, { user: socket._acl?.user }, (error, ...args) => _a._fixCallback(callback, error, ...args));
+                }
+                catch (error) {
+                    this.adapter.log.error(`[extendObject] ERROR: ${error}`);
+                    _a._fixCallback(callback, error);
+                }
+            }
+        };
         // this function is overloaded in admin
         /**
          * #DOCUMENTATION objects

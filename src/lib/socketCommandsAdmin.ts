@@ -2508,33 +2508,6 @@ export class SocketCommandsAdmin extends SocketCommands {
 
         /**
          * #DOCUMENTATION objects
-         * Extend the existing object.
-         *
-         * @param socket - WebSocket client instance
-         * @param id - Object ID
-         * @param obj - New parts of the object, e.g., `{common: {name: 'new name'}}`
-         * @param callback - Callback function `(error: string | null) => void`
-         */
-        this.commands.extendObject = (
-            socket: WebSocketClient,
-            id: string,
-            obj: Partial<ioBroker.Object>,
-            callback?: (error: string | null | Error | undefined) => void,
-        ): void => {
-            if (this._checkPermissions(socket, 'extendObject', callback, id)) {
-                try {
-                    this.adapter.extendForeignObject(id, obj, { user: socket._acl?.user }, (error, ...args) =>
-                        SocketCommands._fixCallback(callback, error, ...args),
-                    );
-                } catch (error) {
-                    this.adapter.log.error(`[extendObject] ERROR: ${error}`);
-                    SocketCommands._fixCallback(callback, error);
-                }
-            }
-        };
-
-        /**
-         * #DOCUMENTATION objects
          * Read objects by pattern.
          *
          * @param socket - WebSocket client instance

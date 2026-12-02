@@ -250,6 +250,7 @@ describe('SocketCommands', () => {
                 'unsubscribeObjects',
                 'getObjectView',
                 'setObject',
+                'extendObject',
                 'delObject',
                 'clientSubscribe',
                 'clientUnsubscribe',
@@ -296,6 +297,7 @@ describe('SocketCommands', () => {
             ['getObject', 'object', 'read'],
             ['getObjects', 'object', 'list'],
             ['setObject', 'object', 'write'],
+            ['extendObject', 'object', 'write'],
             ['delObject', 'object', 'delete'],
             ['getStates', 'state', 'list'],
             ['getState', 'state', 'read'],
@@ -2026,6 +2028,52 @@ describe('SocketCommands', () => {
         it('requires the object write permission', async () => {
             deepStrictEqual(
                 await call(createCommands(), 'setObject', createSocket(createAcl({ object: ['read'] })), 'a', {}),
+                [SocketCommands.ERROR_PERMISSION],
+            );
+        });
+    });
+
+    // not only in admin: web, ws and socketio answer it too (a client waited for ever before)
+    describe('extendObject', () => {
+        it('answers with the result of the adapter', async () => {
+            const commands = createCommands(
+                createAdapter({ extendForeignObject: (id, _obj, _options, cb) => cb(null, { id, value: {} }) }),
+            );
+            const part = { common: { name: { en: 'x', de: 'y' } } };
+            deepStrictEqual(await call(commands, 'extendObject', createSocket(), 'a', part), [
+                null,
+                { id: 'a', value: {} },
+            ]);
+        });
+
+        it('passes the object and the user of the socket to the adapter', async () => {
+            const calls = [];
+            const commands = createCommands(
+                createAdapter({ extendForeignObject: (...args) => (calls.push(args.slice(0, 3)), args[3](null)) }),
+            );
+            const part = { common: { name: 'x' } };
+            deepStrictEqual(await call(commands, 'extendObject', createSocket(), 'a', part), [null]);
+            deepStrictEqual(calls, [['a', part, { user: ADMIN }]]);
+        });
+
+        it('converts errors and catches exceptions', async () => {
+            let commands = createCommands(
+                createAdapter({ extendForeignObject: (_i, _o, _u, cb) => cb(new Error('Object not found')) }),
+            );
+            deepStrictEqual(await call(commands, 'extendObject', createSocket(), 'a', {}), ['Object not found']);
+            const adapter = createAdapter({
+                extendForeignObject: () => {
+                    throw new Error('crash');
+                },
+            });
+            commands = createCommands(adapter);
+            deepStrictEqual(await call(commands, 'extendObject', createSocket(), 'a', {}), ['crash']);
+            ok(adapter.logs.error.some(text => text.includes('[extendObject]')));
+        });
+
+        it('requires the object write permission', async () => {
+            deepStrictEqual(
+                await call(createCommands(), 'extendObject', createSocket(createAcl({ object: ['read'] })), 'a', {}),
                 [SocketCommands.ERROR_PERMISSION],
             );
         });

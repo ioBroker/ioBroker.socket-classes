@@ -148,6 +148,7 @@ function sendImage(camera, data) {
 * [`unsubscribeObjects`](#unsubscribeobjects_w)
 * [`getObjectView`](#getobjectview_w)
 * [`setObject`](#setobject_w)
+* [`extendObject`](#extendobject_w)
 * [`delObject`](#delobject_w)
 * [`getStates`](#getstates_w)
 * [`getForeignStates`](#getforeignstates_w)
@@ -321,6 +322,12 @@ Set an object.
 * `id` *string*: Object ID
 * `obj` *ioBroker.Object*: Object to set
 * `callback` *(error: string | null | Error | undefined) => void) => void*: Callback `(error: string | null) => void`
+
+#### <a name="extendobject_w"></a>`extendObject(id, obj, callback?)`
+Extend the existing object.
+* `id` *string*: Object ID
+* `obj` *Partial<ioBroker.Object>*: New parts of the object, e.g., `{common: {name: 'new name'}}`
+* `callback?` *(error: string | null | Error | undefined) => void*: Callback `(error: string | null) => void`
 
 #### <a name="delobject_w"></a>`delObject(id, _options, callback)`
 Delete an object. Only deletion of flot and fullcalendar objects is allowed
@@ -560,8 +567,8 @@ Unsubscribe from file changes in ioBroker DB
 * [`unsubscribeObjects`](#unsubscribeobjects_a)
 * [`getObjectView`](#getobjectview_a)
 * [`setObject`](#setobject_a)
-* [`delObject`](#delobject_a)
 * [`extendObject`](#extendobject_a)
+* [`delObject`](#delobject_a)
 * [`getForeignObjects`](#getforeignobjects_a)
 * [`delObjects`](#delobjects_a)
 * [`readFile`](#readfile_a)
@@ -932,17 +939,17 @@ Set an object.
 * `obj` *ioBroker.Object*: Object to set
 * `callback` *(error: string | null | Error | undefined) => void) => void*: Callback `(error: string | null) => void`
 
+#### <a name="extendobject_a"></a>`extendObject(id, obj, callback?)`
+Extend the existing object.
+* `id` *string*: Object ID
+* `obj` *Partial<ioBroker.Object>*: New parts of the object, e.g., `{common: {name: 'new name'}}`
+* `callback?` *(error: string | null | Error | undefined) => void*: Callback `(error: string | null) => void`
+
 #### <a name="delobject_a"></a>`delObject(id, _options, callback)`
 Delete an object. Only deletion of flot and fullcalendar objects is allowed
 * `id` *string*: Object ID, like 'flot.0.myChart'
 * `_options` *any*: Options for deletion. Ignored
 * `callback` *(error: string | null | Error | undefined) => void) => void*: Callback `(error: string | null) => void`
-
-#### <a name="extendobject_a"></a>`extendObject(id, obj, callback?)`
-Extend the existing object.
-* `id` *string*: - Object ID
-* `obj` *Partial<ioBroker.Object>*: - New parts of the object, e.g., `{common: {name: 'new name'}}`
-* `callback?` *(error: string | null | Error | undefined) => void*: - Callback function `(error: string | null) => void`
 
 #### <a name="getforeignobjects_a"></a>`getForeignObjects(pattern, type, callback?)`
 Read objects by pattern.
@@ -1071,6 +1078,9 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) `extendObject` is available outside of admin too (web, ws, socketio), with the same `object.write` right as `setObject`. Before, these sockets never answered it, and the client waited for ever.
+
 ### 2.12.1 (2026-11-30)
 - (@GermanBluefox) Improved authentication
 
