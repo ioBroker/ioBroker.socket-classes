@@ -2,6 +2,8 @@ import axios from 'axios';
 import { normalize } from 'node:path';
 import type os from 'node:os';
 import { existsSync, readdirSync, lstatSync } from 'node:fs';
+import { promisify } from 'node:util';
+import { gunzip as gunzipCallback } from 'node:zlib';
 
 import type { tools } from '@iobroker/js-controller-common-db';
 import { type Socket as WebSocketClient } from '@iobroker/ws-server';
@@ -33,6 +35,15 @@ export type CompactSystemRepositoryEntry = {
     link: string;
     hash?: string;
     stable?: boolean;
+    /** js-controller 8: name of the file of `system.repositories.files` with the content */
+    file?: string;
+    /** js-controller 8: `_repoInfo` of the content, with the time the host read the repository */
+    repoInfo?: {
+        stable?: boolean;
+        name?: ioBroker.StringOrTranslated;
+        repoTime?: string;
+        repoReadTime?: string;
+    };
     json:
         | {
               _repoInfo: {
@@ -173,6 +184,19 @@ const REPO_SIDE_EFFECT_DELAY = 10_000;
  * own way and is much bigger than the answer, so it usually comes a moment later.
  */
 const REPO_UPDATE_WAIT = 10_000;
+/**
+ * The meta object whose files hold the content of the repositories, since js-controller 8. The entry of a
+ * repository in `system.repositories` names its file in `file` and has no `json` any more.
+ */
+const REPOSITORY_FILES_ID = 'system.repositories.files';
+/**
+ * How long the content read from the file of a repository is kept. The GUI asks for the repository several
+ * times while it starts, but keeping the whole content for good would cost the memory that js-controller 8
+ * saves by keeping it in a file.
+ */
+const REPO_CONTENT_KEEP = 60_000;
+
+const gunzip = promisify(gunzipCallback);
 
 /**
  * Reduces a repository to what the GUI needs: the version and the icon of every entry.
@@ -199,7 +223,8 @@ function toCompactRepository(
 
 /**
  * Reduces `system.repositories` to what the GUI shows of it: of the content of every repository only
- * `_repoInfo`.
+ * `_repoInfo`. js-controller 8 keeps the content in a file and `_repoInfo` as `repoInfo` of the entry,
+ * which is answered as `json._repoInfo` too, as a GUI written for js-controller 7 reads it.
  *
  * A new object is built and `obj` is left as it is: it can be the object that admin keeps in memory.
  *
@@ -208,8 +233,11 @@ function toCompactRepository(
 function toCompactSystemRepositories(obj: ioBroker.RepositoryObject): CompactSystemRepository {
     const repositories: Record<string, CompactSystemRepositoryEntry> = {};
     for (const [name, repo] of Object.entries(obj.native?.repositories || {})) {
+        const repoInfo = repo && typeof repo === 'object' ? (repo as CompactSystemRepositoryEntry).repoInfo : undefined;
         if (repo && typeof repo === 'object' && repo.json) {
             repositories[name] = { ...repo, json: { _repoInfo: repo.json._repoInfo } };
+        } else if (repoInfo) {
+            repositories[name] = { ...(repo as CompactSystemRepositoryEntry), json: { _repoInfo: repoInfo } };
         } else {
             repositories[name] = repo;
         }
@@ -366,6 +394,11 @@ export class SocketCommandsAdmin extends SocketCommands {
     private readonly repoSideEffectTimers: Record<string, NodeJS.Timeout> = {};
     /** Called on the next change of `system.repositories` in the objects in memory, with their timeouts */
     private readonly repoObjectWaiters = new Map<() => void, NodeJS.Timeout>();
+    /** The content read from the files of the repositories, by file, for `REPO_CONTENT_KEEP` */
+    private readonly repoContents = new Map<
+        string,
+        { key: string; content: Record<string, RepoAdapterObject>; timer: NodeJS.Timeout }
+    >();
 
     constructor(
         adapter: ioBroker.Adapter,
@@ -624,7 +657,7 @@ export class SocketCommandsAdmin extends SocketCommands {
      * @returns the compact repository, or null if it cannot be built here and only the host can
      * answer - because there is no object cache, or because a repository was never downloaded
      */
-    #compactRepositoryFromObjects(): Record<string, { version: string; icon?: string }> | null {
+    async #compactRepositoryFromObjects(): Promise<Record<string, { version: string; icon?: string }> | null> {
         // web and ws do not hand an object cache to these commands
         if (!this.objects) {
             return null;
@@ -644,13 +677,13 @@ export class SocketCommandsAdmin extends SocketCommands {
 
         const result: Record<string, { version: string; icon?: string }> = {};
         for (const repoName of active) {
-            const repo = systemRepos.native.repositories[repoName];
             // A repository that is missing here, that is still a plain link, or that was never
             // downloaded is something only the host can turn into content
-            if (!repo || typeof repo === 'string' || !repo.json) {
+            const content = await this.#repositoryContent(systemRepos.native.repositories[repoName]);
+            if (!content) {
                 return null;
             }
-            toCompactRepository(repo.json as unknown as Record<string, RepoAdapterObject>, result);
+            toCompactRepository(content, result);
         }
 
         return result;
@@ -664,12 +697,12 @@ export class SocketCommandsAdmin extends SocketCommands {
      * @param systemRepos `system.repositories`, the one in memory if not given
      * @returns the merged repository, or null if only the host can answer - see `#compactRepositoryFromObjects`
      */
-    #repositoryFromObjects(
+    async #repositoryFromObjects(
         repo?: string | string[],
         systemRepos: ioBroker.RepositoryObject | null | undefined = this.objects?.['system.repositories'] as
             | ioBroker.RepositoryObject
             | undefined,
-    ): Record<string, RepoAdapterObject> | null {
+    ): Promise<Record<string, RepoAdapterObject> | null> {
         if (!this.objects) {
             return null;
         }
@@ -686,13 +719,66 @@ export class SocketCommandsAdmin extends SocketCommands {
 
         const result: Record<string, RepoAdapterObject> = {};
         for (const name of names) {
-            const entry = systemRepos.native.repositories[name];
-            if (!entry || typeof entry === 'string' || !entry.json) {
+            const content = await this.#repositoryContent(systemRepos.native.repositories[name]);
+            if (!content) {
                 return null;
             }
-            Object.assign(result, entry.json);
+            Object.assign(result, content);
         }
         return result;
+    }
+
+    /**
+     * The content of a repository: js-controller 7 keeps it in `json` of its entry in `system.repositories`,
+     * js-controller 8 as a gzipped file of `system.repositories.files`, named in `file` of the entry.
+     *
+     * The content of a file is kept for `REPO_CONTENT_KEEP`, as long as the entry has the same hash and time.
+     *
+     * @param entry the entry of the repository in `system.repositories`
+     * @returns the content, or null if the repository was not read yet or its file cannot be read
+     */
+    async #repositoryContent(entry: unknown): Promise<Record<string, RepoAdapterObject> | null> {
+        if (!entry || typeof entry !== 'object') {
+            return null;
+        }
+        const repo = entry as ioBroker.RepositoryInformation & { file?: string };
+        if (repo.json) {
+            return repo.json as unknown as Record<string, RepoAdapterObject>;
+        }
+        if (!repo.file) {
+            return null;
+        }
+
+        const key = `${repo.hash || ''}|${repo.time || ''}`;
+        const kept = this.repoContents.get(repo.file);
+        if (kept?.key === key) {
+            return kept.content;
+        }
+
+        let content: Record<string, RepoAdapterObject>;
+        try {
+            const { file } = await this.adapter.readFileAsync(REPOSITORY_FILES_ID, repo.file);
+            if (!file) {
+                return null;
+            }
+            const buffer = typeof file === 'string' ? Buffer.from(file, 'binary') : file;
+            content = JSON.parse((await gunzip(buffer)).toString('utf8'));
+        } catch (e) {
+            // the host downloads it again when it is asked
+            this.adapter.log.debug(`Cannot read the repository file "${repo.file}": ${(e as Error).message}`);
+            return null;
+        }
+
+        if (kept) {
+            clearTimeout(kept.timer);
+        }
+        const file = repo.file;
+        this.repoContents.set(file, {
+            key,
+            content,
+            timer: setTimeout(() => this.repoContents.delete(file), REPO_CONTENT_KEEP),
+        });
+        return content;
     }
 
     /**
@@ -756,7 +842,7 @@ export class SocketCommandsAdmin extends SocketCommands {
         );
 
         if (await this.#repositoriesChanged(before)) {
-            return this.#repositoryFromObjects(repo);
+            return await this.#repositoryFromObjects(repo);
         }
 
         // The host writes the object with every download, so it is late, or the host did not write it:
@@ -764,7 +850,7 @@ export class SocketCommandsAdmin extends SocketCommands {
         // answered for both. Only the database tells which.
         this.adapter.log.debug(`${host} did not update system.repositories in time, reading it from the database`);
         const systemRepos = await this.adapter.getForeignObjectAsync('system.repositories');
-        return this.#repositoryFromObjects(repo, systemRepos);
+        return await this.#repositoryFromObjects(repo, systemRepos);
     }
 
     /**
@@ -803,7 +889,7 @@ export class SocketCommandsAdmin extends SocketCommands {
         if (options.update) {
             source = await this.#updatedRepositoryFromObjects(host, options.repo);
         } else {
-            source = this.#repositoryFromObjects(options.repo);
+            source = await this.#repositoryFromObjects(options.repo);
             if (source) {
                 // the GUI has what it needs, only the side effects of asking the host are still wanted
                 this.#triggerRepositorySideEffects(host);
@@ -2285,16 +2371,17 @@ export class SocketCommandsAdmin extends SocketCommands {
             callback: (result: Record<string, { version: string; icon?: string }>) => void,
         ): void => {
             if (this._checkPermissions(socket, 'sendToHost', callback as any as SocketCallback)) {
-                const fromObjects = this.#compactRepositoryFromObjects();
-                if (fromObjects) {
-                    // The host is still asked, but later and without anybody waiting for it: the GUI
-                    // has what it needs, only the side effects of that command are still wanted
-                    this.#triggerRepositorySideEffects(host);
-                    callback(fromObjects);
-                    return;
-                }
+                void this.#compactRepositoryFromObjects().then(fromObjects => {
+                    if (fromObjects) {
+                        // The host is still asked, but later and without anybody waiting for it: the GUI
+                        // has what it needs, only the side effects of that command are still wanted
+                        this.#triggerRepositorySideEffects(host);
+                        callback(fromObjects);
+                        return;
+                    }
 
-                this.#askHostForRepository(host, callback);
+                    this.#askHostForRepository(host, callback);
+                });
             }
         };
 
@@ -2689,6 +2776,11 @@ export class SocketCommandsAdmin extends SocketCommands {
 
         // nothing is going to change the objects any more
         [...this.repoObjectWaiters.keys()].forEach(done => done());
+
+        for (const { timer } of this.repoContents.values()) {
+            clearTimeout(timer);
+        }
+        this.repoContents.clear();
 
         super.destroy();
     }
