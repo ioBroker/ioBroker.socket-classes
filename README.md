@@ -1078,7 +1078,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.13.1 (2026-12-02)
 - (@GermanBluefox) Reads the repositories of js-controller 8, which keeps the content of a repository as a gzipped file of `system.repositories.files` instead of in `json` of its entry in `system.repositories`. `getCompactRepository` and `getReducedRepository` are answered from the file again instead of by the host, which would send the whole repository through the message box; the content is kept for a minute for the requests of the GUI that follow each other. `getCompactSystemRepositories` answers `repoInfo` of such an entry as `json._repoInfo` too, as a GUI written for js-controller 7 reads it
 
 ### 2.13.0 (2026-12-02)
