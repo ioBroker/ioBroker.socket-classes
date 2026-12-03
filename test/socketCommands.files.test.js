@@ -1262,6 +1262,10 @@ describe('SocketCommands misc commands', () => {
             'checkLogging',
             'updateMultihost',
             'rebuildAdapter',
+            'readDiskFile',
+            'deleteDiskFile',
+            'readDiskDir',
+            'moveInstance',
         ]) {
             it(`requires other.execute for the protected command "${command}"`, async () => {
                 const acl = noRights();
