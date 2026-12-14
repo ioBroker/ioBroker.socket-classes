@@ -1366,7 +1366,12 @@ class SocketCommands {
          * @param callback callback `(result: { error?: string; result?: any }) => void`
          */
         this.commands.sendToHost = (socket, host, command, message, callback) => {
-            if (this._checkPermissions(socket, protectedCommands.includes(command) ? 'cmdExec' : 'sendToHost', (error) => callback({ error: error || _a.ERROR_PERMISSION }), command)) {
+            if (this._checkPermissions(socket, protectedCommands.includes(command) ||
+                // with `url`, the host installs the adapter from a file instead of a version of the repository,
+                // i.e. runs code of that file (js-controller feature CONTROLLER_UPGRADE_FROM_FILE)
+                (command === 'upgradeAdapterWithWebserver' && !!message?.url)
+                ? 'cmdExec'
+                : 'sendToHost', (error) => callback({ error: error || _a.ERROR_PERMISSION }), command)) {
                 // Try to decode this file locally as redis has a limitation for files bigger than 20MB
                 if (command === 'writeDirAsZip' && message && message.data.length > 1024 * 1024) {
                     let buffer;

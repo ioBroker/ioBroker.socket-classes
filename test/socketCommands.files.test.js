@@ -1282,6 +1282,33 @@ describe('SocketCommands misc commands', () => {
             });
         }
 
+        it('requires other.execute for upgradeAdapterWithWebserver from a file only', async () => {
+            const acl = noRights();
+            acl.other.sendto = true;
+            const { handlers, calls, logs } = setup(acl);
+            const upgrade = { version: '8.3.29', adapterName: 'admin', port: 8081 };
+
+            // a version of the repository, as before
+            await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', upgrade);
+            strictEqual(callsOf(calls, 'sendToHost').length, 1);
+
+            // a file: the host would run its code
+            const [result] = await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', {
+                ...upgrade,
+                url: '/tmp/iobroker.admin-8.3.29.tgz',
+            });
+            deepStrictEqual(result, { error: SocketCommands.ERROR_PERMISSION });
+            strictEqual(callsOf(calls, 'sendToHost').length, 1);
+            ok(logs.warn.some(t => t.includes('cmdExec') && t.includes('"other"."execute"')));
+
+            acl.other.execute = true;
+            await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', {
+                ...upgrade,
+                url: '/tmp/iobroker.admin-8.3.29.tgz',
+            });
+            strictEqual(callsOf(calls, 'sendToHost').length, 2);
+        });
+
         it('sends a small writeDirAsZip to the host', async () => {
             const { handlers, calls } = setup();
             await call(handlers, 'sendToHost', 'h1', 'writeDirAsZip', { id: 'vis.0', name: 'main', data: 'UEsDBA==' });

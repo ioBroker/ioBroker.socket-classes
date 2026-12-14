@@ -1715,7 +1715,12 @@ export class SocketCommands {
             if (
                 this._checkPermissions(
                     socket,
-                    protectedCommands.includes(command) ? 'cmdExec' : 'sendToHost',
+                    protectedCommands.includes(command) ||
+                        // with `url`, the host installs the adapter from a file instead of a version of the repository,
+                        // i.e. runs code of that file (js-controller feature CONTROLLER_UPGRADE_FROM_FILE)
+                        (command === 'upgradeAdapterWithWebserver' && !!message?.url)
+                        ? 'cmdExec'
+                        : 'sendToHost',
                     (error: string | null) => callback({ error: error || SocketCommands.ERROR_PERMISSION }),
                     command,
                 )
