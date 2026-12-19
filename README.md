@@ -1078,7 +1078,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.13.3 (2026-12-19)
 - (@GermanBluefox) `readFile64` sends an error as text like the other commands: socket.io sent an `Error` (e.g. "Not exists" for a missing file) as `{}`
 
 ### 2.13.2 (2026-12-14)
