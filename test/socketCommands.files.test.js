@@ -238,6 +238,13 @@ describe('SocketCommands file commands', () => {
             strictEqual(data64, '');
         });
 
+        it('sends an Error of the adapter as its message, which socket.io would send as {}', async () => {
+            const { handlers } = setup(undefined, { readFile: (_a, _n, _o, cb) => cb(new Error('Not exists')) });
+            const [err, data64] = await call(handlers, 'readFile64', 'vis.0', 'a.txt');
+            strictEqual(err, 'Not exists');
+            strictEqual(data64, '');
+        });
+
         it('catches an exception of the adapter', async () => {
             const { handlers } = setup(undefined, {
                 readFile: () => {

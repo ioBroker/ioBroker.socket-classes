@@ -2032,9 +2032,10 @@ export class SocketCommands {
                                 }
                             }
 
-                            // Convert buffer to base 64
+                            // Convert buffer to base 64; the error as text, as all other commands send it (socket.io
+                            // would send an Error object as `{}`)
                             if (typeof callback === 'function') {
-                                callback(error, data64 || '', type);
+                                SocketCommands._fixCallback(callback, error, data64 || '', type);
                             } else {
                                 this.adapter.log.warn('[readFile64] Invalid callback');
                             }

@@ -1078,6 +1078,9 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) `readFile64` sends an error as text like the other commands: socket.io sent an `Error` (e.g. "Not exists" for a missing file) as `{}`
+
 ### 2.13.2 (2026-12-14)
 - (@GermanBluefox) The host command `moveInstance` of js-controller 8 (`iobroker move`, ioBroker/ioBroker.js-controller#3701) needs the permission `other.execute` like `cmdExec`, as it changes the host of an instance
 - (@GermanBluefox) `upgradeAdapterWithWebserver` with `url` (install from a file on the host) needs the permission `other.execute` like `cmdExec`
