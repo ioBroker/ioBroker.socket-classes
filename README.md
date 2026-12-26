@@ -1078,6 +1078,9 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@AlanSRU) A failed write of `info.connected` no longer ends the adapter with an unhandled rejection, e.g. at a Redis Sentinel failover with js-controller 8
+
 ### 2.13.3 (2026-12-19)
 - (@GermanBluefox) `readFile64` sends an error as text like the other commands: socket.io sent an `Error` (e.g. "Not exists" for a missing file) as `{}`
 
