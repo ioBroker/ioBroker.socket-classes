@@ -926,7 +926,9 @@ class SocketCommon {
                         });
                     }
                     const text = `[${clientsArray.length}]${clientsArray.join(', ')}`;
-                    void this.adapter.setState('info.connected', text, true);
+                    this.adapter
+                        .setState('info.connected', text, true)
+                        .catch(e => this.adapter.log.debug(`Cannot update info.connected: ${e.message}`));
                 }
             }, 1000);
         }
