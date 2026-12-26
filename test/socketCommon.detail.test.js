@@ -80,6 +80,7 @@ function createAdapter(overrides) {
             },
             setState(id, val, ack) {
                 calls.setState.push({ id, val, ack });
+                return Promise.resolve();
             },
             sendTo() {},
         },
@@ -1416,6 +1417,23 @@ describe('SocketCommon start', () => {
             val: '[2]browser, noname',
             ack: true,
         });
+        common.close();
+    }).timeout(3000);
+
+    it('logs a failed write of info.connected as debug', async () => {
+        const adapter = createAdapter({
+            setState: () => Promise.reject(new Error('Connection is closed.')),
+        });
+        const common = new WsSocketCommon({}, adapter);
+        const { FakeServer, instances } = createServerClass();
+        common.start({}, FakeServer);
+
+        const { socket } = createSocket({ acl: { user: 'system.user.admin' } });
+        instances[0].sockets.sockets.push(socket);
+        instances[0].handlers.connection(socket);
+
+        await new Promise(resolve => setTimeout(resolve, 1100));
+        ok(adapter.logs.debug.includes('Cannot update info.connected: Connection is closed.'));
         common.close();
     }).timeout(3000);
 
