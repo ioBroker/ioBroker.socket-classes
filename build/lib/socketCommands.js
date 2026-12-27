@@ -380,6 +380,26 @@ class SocketCommands {
         return acl?.user === 'system.user.admin' || !!acl?.groups?.includes('system.group.administrator');
     }
     /**
+     * The object as this connection may see it: `system.config` without the secret of the system, if the
+     * user is no administrator.
+     *
+     * The database does the same where an object is read for a user. Events and the objects that the
+     * admin keeps in memory do not pass it, so they need it here. The object belongs to all connections,
+     * that is why it is copied and not changed.
+     *
+     * @param socket the connection the object goes to
+     * @param id the ID of the object
+     * @param obj the object
+     */
+    static objectFor(socket, id, obj) {
+        if (id !== 'system.config' || obj?.native?.secret === undefined || _a.#seesEverything(socket)) {
+            return obj;
+        }
+        const native = { ...obj.native };
+        delete native.secret;
+        return { ...obj, native };
+    }
+    /**
      * Whether the user of this connection may read `id`, as far as it is already known.
      *
      * `undefined` means "not decided yet" - the caller has to let `#decideReadable` ask the database
@@ -550,7 +570,7 @@ class SocketCommands {
      * Send the event that waited for a decision, if it may go out after all.
      *
      * What is sent is whatever arrived last while the question was open - a client that subscribes to
-     * a state wants its value, not the one it had a moment ago. It goes through `publish`/`publishFile`
+     * a state wants its value, not the one it had a moment ago. It goes through `#publishEvent`/`publishFile`
      * again: the subscription may have been given up in the meantime. Usually the decision is in memory
      * by then and the event goes out; only where the object changed while the question was open was
      * the answer not remembered, and the event waits once more for a fresh one.
@@ -588,6 +608,18 @@ class SocketCommands {
             // the ACL of the object travelled with it, so what was decided about it is out of date
             this.#forgetReadable(id);
         }
+        return this.#publishEvent(socket, type, id, obj);
+    }
+    /**
+     * Give one event to one connection, see {@link publish}. An event that waited for its decision comes
+     * back here and not to `publish`: that would forget the decision just made and ask again, forever.
+     *
+     * @param socket the connection
+     * @param type what kind of event it is
+     * @param id the object it is about
+     * @param obj the state or object as it is sent to the client
+     */
+    #publishEvent(socket, type, id, obj) {
         // Only an event the client has subscribed to concerns its session. The session was checked for
         // every event of the system before, so an expired one complained about each of them.
         if (!socket?.subscribe?.[type]?.some(sub => sub.regex.test(id)) || !this.#updateSession(socket)) {
@@ -607,7 +639,7 @@ class SocketCommands {
         if (allowed === undefined) {
             // the first event of an id for this user waits for the answer instead of
             // being guessed at
-            this.#holdUntilDecided(socket, question, `${type}####${id}`, () => this.publish(socket, type, id, obj));
+            this.#holdUntilDecided(socket, question, `${type}####${id}`, () => this.#publishEvent(socket, type, id, obj));
             // on its way: either it goes out in a moment, or the user may not see it
             return true;
         }
@@ -617,7 +649,9 @@ class SocketCommands {
             obj?.common) {
             obj.common.language = this.context.language;
         }
-        socket.emit(type, id, obj);
+        socket.emit(type, id, type === 'objectChange'
+            ? _a.objectFor(socket, id, obj)
+            : obj);
         return true;
     }
     /**

@@ -1415,6 +1415,22 @@ describe('SocketCommandsAdmin', () => {
             ok(logs.error.some(t => t.includes('No system.config found')));
         });
 
+        it('tells a user, who gets system.config without the secret, that the permission is missing', async () => {
+            const { commands, calls, logs } = create({
+                getForeignObject: (id, options, cb) => cb(null, { native: {} }),
+            });
+            const { socket } = createSocket(userAcl());
+
+            for (const command of ['decrypt', 'encrypt']) {
+                const [error, text] = await call(commands, command, socket, 'x');
+                strictEqual(error, ERROR_PERMISSION);
+                strictEqual(text, undefined);
+            }
+            strictEqual(calls.decrypt, undefined);
+            strictEqual(calls.encrypt, undefined);
+            deepStrictEqual(logs.error, []);
+        });
+
         it('reports an exception of encrypt', async () => {
             const { commands } = create({
                 ...withSecret(),
@@ -2348,6 +2364,22 @@ describe('SocketCommandsAdmin', () => {
 
             strictEqual(error, null);
             deepStrictEqual(Object.keys(result).sort(), visibleForGuest);
+        });
+
+        it('getAllObjects gives the secret of the system only to administrators', async () => {
+            const config = {
+                _id: 'system.config',
+                common: { language: 'en' },
+                native: { secret: 'S3cr3t', vendor: 1 },
+            };
+            const { commands } = create({}, { 'system.config': config });
+
+            const { socket } = createSocket(userAcl({ object: { list: true } }));
+            const [, limited] = await call(commands, 'getAllObjects', socket);
+            const [, all] = await call(commands, 'getAllObjects', createSocket().socket);
+
+            deepStrictEqual(limited['system.config'], { ...config, native: { vendor: 1 } });
+            strictEqual(all['system.config'].native.secret, 'S3cr3t');
         });
 
         it('getAllObjects delivers the whole cache to a member of the administrator group', async () => {

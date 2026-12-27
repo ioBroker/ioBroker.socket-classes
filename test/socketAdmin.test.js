@@ -606,6 +606,55 @@ describe('SocketAdmin', () => {
             strictEqual(matching.emitted[0][2].common.language, 'de');
         });
 
+        it('objectChange gives the secret of the system only to administrators', async () => {
+            const { admin, server } = createStarted(
+                {},
+                {
+                    getForeignObject: (id, options, cb) => setImmediate(cb, null, {}),
+                },
+            );
+            const administrator = subscribedSocket('objectChange', 'system.config', /^system\.config$/);
+            const user = subscribedSocket('objectChange', 'system.config', /^system\.config$/);
+            user.socket._acl = { user: 'system.user.guest', groups: ['system.group.user'] };
+            server.sockets.sockets.push(user.socket, administrator.socket);
+            const obj = { _id: 'system.config', common: { language: 'en' }, native: { secret: 'S3cr3t', vendor: 1 } };
+
+            admin.objectChange('system.config', obj);
+            await new Promise(resolve => setTimeout(resolve, 20));
+
+            deepStrictEqual(user.emitted[0][2], { ...obj, native: { vendor: 1 } });
+            strictEqual(administrator.emitted[0][2].native.secret, 'S3cr3t');
+        });
+
+        it('objectChange asks once per event for the rights of a user and delivers it', async () => {
+            let asked = 0;
+            const { admin, server } = createStarted(
+                {},
+                {
+                    getForeignObject: (id, options, cb) => {
+                        // stop an endless loop, so that the test fails instead of hanging
+                        if (++asked < 50) {
+                            setImmediate(cb, null, {});
+                        }
+                    },
+                },
+            );
+            const user = subscribedSocket('objectChange', 'a.0.b', /^a\.0\.b$/);
+            user.socket._acl = { user: 'system.user.guest', groups: ['system.group.user'] };
+            server.sockets.sockets.push(user.socket);
+
+            for (const name of ['first', 'second']) {
+                admin.objectChange('a.0.b', { _id: 'a.0.b', common: { name } });
+                await new Promise(resolve => setTimeout(resolve, 30));
+            }
+
+            deepStrictEqual(
+                user.emitted.map(event => event[2].common.name),
+                ['first', 'second'],
+            );
+            strictEqual(asked, 2);
+        });
+
         it('objectChange tells the commands which object has changed', () => {
             const { admin } = create();
             const changed = [];

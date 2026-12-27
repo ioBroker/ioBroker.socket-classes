@@ -79,6 +79,19 @@ export declare class SocketCommands {
     static _fixCallback(callback: SocketCallback | null | undefined, error: string | Error | null | undefined, ...args: any[]): void;
     _checkPermissions(socket: WebSocketClient, command: PermissionCommands, callback: ((error: string | null, ...args: any[]) => void) | undefined, ...args: any[]): boolean;
     /**
+     * The object as this connection may see it: `system.config` without the secret of the system, if the
+     * user is no administrator.
+     *
+     * The database does the same where an object is read for a user. Events and the objects that the
+     * admin keeps in memory do not pass it, so they need it here. The object belongs to all connections,
+     * that is why it is copied and not changed.
+     *
+     * @param socket the connection the object goes to
+     * @param id the ID of the object
+     * @param obj the object
+     */
+    protected static objectFor<T extends ioBroker.Object | null | undefined>(socket: WebSocketClient, id: string, obj: T): T;
+    /**
      * Give one event to one connection, if it is subscribed to it and may see it.
      *
      * Returns whether the event is on its way to this client: `true` where it was sent, and also

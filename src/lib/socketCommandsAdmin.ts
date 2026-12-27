@@ -1035,8 +1035,9 @@ export class SocketCommandsAdmin extends SocketCommands {
         if (systemLicenses?.native?.password && systemLicenses.native.login) {
             // get the secret to decode the password
             if (!this.secret) {
+                // without the user: only an administrator gets the secret, and it does not leave this method
                 const systemConfig: ioBroker.SystemConfigObject | null | undefined =
-                    await this.adapter.getForeignObjectAsync('system.config', options);
+                    await this.adapter.getForeignObjectAsync('system.config');
                 if (systemConfig?.native?.secret) {
                     this.secret = systemConfig.native.secret;
                 }
@@ -1432,7 +1433,7 @@ export class SocketCommandsAdmin extends SocketCommands {
                             Object.prototype.hasOwnProperty.call(this.objects, id) &&
                             SocketCommandsAdmin.#checkObject(this.objects[id], socket._acl, ACL_READ /* 'read' */)
                         ) {
-                            result[id] = this.objects[id];
+                            result[id] = SocketCommands.objectFor(socket, id, this.objects[id]);
                         }
                     }
                     callback(null, result);
@@ -1933,6 +1934,11 @@ export class SocketCommandsAdmin extends SocketCommands {
                         this.secret = obj.native.secret;
                         SocketCommands._fixCallback(callback, null, this.adapter.decrypt(this.secret, encryptedText));
                     } else {
+                        if (obj && !SocketCommandsAdmin.#isAdmin(socket)) {
+                            // the controller gives the secret only to administrators
+                            SocketCommands._fixCallback(callback, SocketCommands.ERROR_PERMISSION);
+                            return;
+                        }
                         this.adapter.log.error(`No system.config found: ${error}`);
                         SocketCommands._fixCallback(callback, error);
                     }
@@ -1972,6 +1978,11 @@ export class SocketCommandsAdmin extends SocketCommands {
                         SocketCommands._fixCallback(callback, error);
                     }
                 } else {
+                    if (obj && !SocketCommandsAdmin.#isAdmin(socket)) {
+                        // the controller gives the secret only to administrators
+                        SocketCommands._fixCallback(callback, SocketCommands.ERROR_PERMISSION);
+                        return;
+                    }
                     this.adapter.log.error(`No system.config found: ${error}`);
                     SocketCommands._fixCallback(callback, error);
                 }

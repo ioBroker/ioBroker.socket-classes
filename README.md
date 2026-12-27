@@ -1080,6 +1080,10 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) Users without administrator rights get the changes of objects again, the server asked for their rights in an endless loop
+- (@GermanBluefox) `system.config` is given to users without administrator rights without the internal settings
+
 ### 2.14.0 (2026-12-27)
 - (@GermanBluefox) `sendToHost` needs the permission `other.execute` for all commands that do more than read information
 - (@GermanBluefox) Improved the check of the login and of the arguments of the commands
