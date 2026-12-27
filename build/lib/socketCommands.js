@@ -3,6 +3,7 @@ var _a;
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.SocketCommands = exports.COMMANDS_PERMISSIONS = void 0;
 const adapter_core_1 = require("@iobroker/adapter-core"); // Get common adapter utils
+const userSession_1 = require("./userSession");
 /**
  * The events that are waiting for the database to say whether their socket may see them.
  *
@@ -68,6 +69,32 @@ exports.COMMANDS_PERMISSIONS = {
     // everybody may know his own rights - a GUI needs them to show what the user may not do
     getUserPermissions: { type: '', operation: '' },
 };
+/**
+ * Host commands that need only `other.sendto`: they read what the tabs of admin show, or concern messages to the user.
+ *
+ * Every other command - also one that js-controller gets in the future - needs `other.execute` like `cmdExec`.
+ */
+const HOST_COMMANDS_WITH_SENDTO = new Set([
+    'getRepository',
+    'getRepositoryCompact',
+    'getInstalled',
+    'getInstalledAdapter',
+    'getAdapterUsage',
+    'getStateUsages',
+    'getVersion',
+    'getHostInfo',
+    'getHostInfoShort',
+    'getInterfaces',
+    'getLogs',
+    'searchLogs',
+    'getLogFiles',
+    'checkFeatureSupported',
+    'checkDocker',
+    'addNotification',
+    'clearNotifications',
+    'getNotifications',
+    'sendToSentry',
+]);
 const pattern2RegEx = adapter_core_1.commonTools.pattern2RegEx;
 let axiosGet = null;
 let zipFiles = null;
@@ -114,6 +141,18 @@ class SocketCommands {
     static ERROR_PERMISSION = 'permissionError';
     /** Commands that must be executed even when the access token of the socket has expired */
     static COMMANDS_WITHOUT_SESSION_CHECK = ['updateTokenExpiration'];
+    /** Commands of a socket that still has to bring an access token, i.e. of somebody who is not logged in */
+    static COMMANDS_WITHOUT_LOGIN = [
+        'authenticate',
+        'updateTokenExpiration',
+        'authEnabled',
+        'logout',
+        'getVersion',
+        'getAdapterName',
+        'checkFeatureSupported',
+        'listPermissions',
+        'getUserPermissions',
+    ];
     static COMMANDS_PERMISSIONS = exports.COMMANDS_PERMISSIONS;
     adapter;
     context;
@@ -1088,6 +1127,10 @@ class SocketCommands {
          * @param callback Callback `(isUserAuthenticated: boolean, isAuthenticationUsed: boolean) => void`
          */
         this.commands.authenticate = (socket, callback) => {
+            // The answer may come later, when nothing catches the error of a callback that is none
+            if (typeof callback !== 'function') {
+                return;
+            }
             // Authentication is in use and the access token of this socket was not accepted. The client
             // was asked to bring a new one and is fetching it right now, so the answer waits for that
             // instead of starting the GUI on a socket that may do nothing.
@@ -1098,9 +1141,7 @@ class SocketCommands {
             }
             if (socket._acl?.user !== null) {
                 this.adapter.log.debug(`${new Date().toISOString()} Request authenticate [${socket._acl?.user}]`);
-                if (typeof callback === 'function') {
-                    callback(true, socket._secure);
-                }
+                callback(true, socket._secure);
             }
             else {
                 socket._authPending = callback;
@@ -1115,9 +1156,13 @@ class SocketCommands {
          * @param callback Callback `(error: string | undefined | null, success?: boolean) => void`
          */
         this.commands.updateTokenExpiration = (socket, accessToken, callback) => {
+            // The answer comes later, when nothing catches the error of a callback that is none
+            if (typeof callback !== 'function') {
+                callback = () => { };
+            }
             // Check if the user is authenticated
             if (accessToken) {
-                void this.adapter.getSession(`a:${accessToken}`, (token) => {
+                void this.adapter.getSession(`a:${accessToken}`, async (token) => {
                     if (!token?.user) {
                         this.adapter.log.silly('No session found');
                         callback('No access token found', false);
@@ -1128,6 +1173,9 @@ class SocketCommands {
                         // user the socket was authenticated as.
                         this.adapter.log.warn(`Access token of user "${token.user}" rejected for the socket of ${socket._acl.user}`);
                         callback('Access token belongs to another user', false);
+                    }
+                    else if (!(await userSession_1.UserSessionCheck.get(this.adapter).authenticate(socket, token.user, token.passwordMark))) {
+                        callback('User is disabled or got a new password', false);
                     }
                     else {
                         // Replace access token in cookie
@@ -1165,7 +1213,7 @@ class SocketCommands {
          * @param error Error object or error text
          */
         this.commands.error = (_socket, error) => {
-            this.adapter.log.error(`Socket error: ${error.toString()}`);
+            this.adapter.log.error(`Socket error: ${String(error)}`);
         };
         /**
          * #DOCUMENTATION commands
@@ -1176,6 +1224,7 @@ class SocketCommands {
          * @param level one of `['silly', 'debug', 'info', 'warn', 'error']`. The default is 'debug'.
          */
         this.commands.log = (_socket, text, level) => {
+            text = String(text);
             if (level === 'error') {
                 this.adapter.log.error(text);
             }
@@ -1333,30 +1382,10 @@ class SocketCommands {
                 }
             }
         };
-        // following commands are protected and require the extra permissions
-        const protectedCommands = [
-            'cmdExec',
-            'getLocationOnDisk',
-            'getDiagData',
-            'getDevList',
-            'delLogs',
-            'writeDirAsZip',
-            'writeObjectsAsZip',
-            'readObjectsAsZip',
-            'checkLogging',
-            'updateMultihost',
-            'rebuildAdapter',
-            // hands out and deletes files in the data directories of the instances on the host (iobdisk:// URLs)
-            'readDiskFile',
-            'deleteDiskFile',
-            // lists the directories on the disk of the host, everything the user of ioBroker may read
-            'readDiskDir',
-            // moves an instance to the host, i.e. changes `common.host` of its object (js-controller 8)
-            'moveInstance',
-        ];
         /**
          * #DOCUMENTATION commands
          * Send a message to the specific host.
+         * Needs the permission `other.sendto` for commands that only read information, like `getRepository`, `getInstalled`, `getHostInfo` or `getLogs`, and `other.execute` for all others.
          * Host can answer to the following commands: `cmdExec, getRepository, getInstalled, getInstalledAdapter, getVersion, getDiagData, getLocationOnDisk, getDevList, getLogs, getHostInfo, delLogs, readDirAsZip, writeDirAsZip, readObjectsAsZip, writeObjectsAsZip, checkLogging, updateMultihost, readDiskDir, moveInstance`.
          *
          * @param socket Socket instance
@@ -1366,14 +1395,9 @@ class SocketCommands {
          * @param callback callback `(result: { error?: string; result?: any }) => void`
          */
         this.commands.sendToHost = (socket, host, command, message, callback) => {
-            if (this._checkPermissions(socket, protectedCommands.includes(command) ||
-                // with `url`, the host installs the adapter from a file instead of a version of the repository,
-                // i.e. runs code of that file (js-controller feature CONTROLLER_UPGRADE_FROM_FILE)
-                (command === 'upgradeAdapterWithWebserver' && !!message?.url)
-                ? 'cmdExec'
-                : 'sendToHost', (error) => callback({ error: error || _a.ERROR_PERMISSION }), command)) {
+            if (this._checkPermissions(socket, HOST_COMMANDS_WITH_SENDTO.has(command) ? 'sendToHost' : 'cmdExec', (error) => callback?.({ error: error || _a.ERROR_PERMISSION }), command)) {
                 // Try to decode this file locally as redis has a limitation for files bigger than 20MB
-                if (command === 'writeDirAsZip' && message && message.data.length > 1024 * 1024) {
+                if (command === 'writeDirAsZip' && message?.data?.length > 1024 * 1024) {
                     let buffer;
                     try {
                         buffer = Buffer.from(message.data, 'base64');
@@ -1441,6 +1465,9 @@ class SocketCommands {
          * @param callback callback `(error?: Error) => void`
          */
         this.commands.logout = (socket, callback) => {
+            if (typeof callback !== 'function') {
+                callback = undefined;
+            }
             // The session that has to be destroyed. `socket.id` must not be used for that:
             // it is only a transport identifier, generated per connection by @iobroker/ws-server,
             // and never a session id.
@@ -2646,13 +2673,42 @@ class SocketCommands {
             delete this.#clientSubscribes[socketId];
         }
     }
+    /**
+     * Execute a command of a client. An error of the command is logged.
+     *
+     * @param socket Socket instance
+     * @param command Name of the command
+     * @param args Arguments of the client, the last one may be the callback
+     */
+    #execute(socket, command, args) {
+        try {
+            // The socket is open, but nobody is logged in: it waits for an access token
+            if (socket._secure && !socket._acl?.user && !_a.COMMANDS_WITHOUT_LOGIN.includes(command)) {
+                this.adapter.log.debug(`Command ${command} from ${socket.id} was not executed without a login`);
+                const callback = args[args.length - 1];
+                if (typeof callback === 'function') {
+                    callback(command === 'sendToHost'
+                        ? { error: _a.ERROR_PERMISSION }
+                        : _a.ERROR_PERMISSION);
+                }
+                else {
+                    socket.emit(_a.ERROR_PERMISSION, { command });
+                }
+                return;
+            }
+            this.commands[command](socket, ...args);
+        }
+        catch (error) {
+            this.adapter.log.warn(`Cannot execute command ${command} of ${socket.id}: ${error}`);
+        }
+    }
     applyCommands(socket) {
         Object.keys(this.commands).forEach(command => socket.on(command, (...args) => {
             // Check if the authentication is still valid. Announcing a new access token is the only way
             // to make an expired session valid again, so that command must pass the check - otherwise
             // a client whose token has expired could never recover without reloading the page.
             if (_a.COMMANDS_WITHOUT_SESSION_CHECK.includes(command) || this.#updateSession(socket)) {
-                this.commands[command](socket, ...args);
+                this.#execute(socket, command, args);
             }
             else {
                 this.adapter.log.debug(`Command ${command} from ${socket.id} was not executed due to expired session`);

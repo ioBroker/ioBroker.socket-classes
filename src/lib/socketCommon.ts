@@ -12,6 +12,7 @@ import type { SocketIO, Socket as WebSocketClient, SocketACL } from '@iobroker/w
 import type { CommandsPermissionsObject } from '@iobroker/types/build/types';
 
 import { SocketCommands, type SocketDataContext } from './socketCommands';
+import { UserSessionCheck } from './userSession';
 import type { Store } from './passportSocket';
 import type { InternalStorageToken, PermissionCommands, SocketSubscribeTypes } from '../types';
 import type { SocketCommandsAdmin } from './socketCommandsAdmin';
@@ -73,8 +74,13 @@ export interface SocketIoOptions {
         cookiePath: string;
     };
     maxHttpBufferSize?: number;
-    pingInterval: number;
-    pingTimeout: number;
+    pingInterval?: number;
+    pingTimeout?: number;
+    /**
+     * Only for `@iobroker/ws-server`: refuse web pages of other hosts. `true` allows only pages from the host name the
+     * server is reached at, a list additionally these origins or host names.
+     */
+    checkOrigin?: boolean | string[];
     cors?: {
         // for socket.4.x
         origin: string;
@@ -111,6 +117,8 @@ export class SocketCommon {
      * access token cookie as it is now, which the admin page has renewed in the meantime.
      */
     static EXPIRED_SESSION_CLOSE_MS = 60_000;
+    /** How often the open sockets are checked for users that were disabled or got a new password */
+    static USER_CHECK_INTERVAL_MS = 10_000;
     /** Wrong passwords of a user that are free; after them the login of this user is blocked for a while */
     static LOGIN_FREE_ERRORS = 4;
     /** Wrong passwords of a user are forgotten after this time without a new one */
@@ -137,6 +145,7 @@ export class SocketCommon {
     protected settings: SocketSettings;
     protected readonly adapter: ioBroker.Adapter;
     private infoTimeout: NodeJS.Timeout | null = null;
+    #userCheckInterval: NodeJS.Timeout | null = null;
     protected store: Store | null = null; // will be set in __initAuthentication
     protected commands: SocketCommands | SocketCommandsAdmin | null = null;
     private readonly noDisconnect: boolean;
@@ -237,7 +246,18 @@ export class SocketCommon {
                     // The caller tells the client, so that it is asked exactly once
                     callback('Cannot detect user');
                 } else {
-                    callback(null, obj.user ? `system.user.${obj.user}` : '', obj.aExp);
+                    void UserSessionCheck.get(this.adapter)
+                        .authenticate(socket, obj.user, obj.passwordMark)
+                        .then(valid => {
+                            if (valid) {
+                                callback(null, `system.user.${obj.user}`, obj.aExp);
+                                return;
+                            }
+                            if (socket._acl) {
+                                socket._acl.user = '';
+                            }
+                            callback('User is disabled or got a new password');
+                        });
                 }
             });
             return;
@@ -253,12 +273,25 @@ export class SocketCommon {
                     }
                     // The caller tells the client, so that it is asked exactly once
                     callback('Cannot detect user');
+                } else if (!obj.passport.user) {
+                    callback(null, '', obj.cookie.expires ? new Date(obj.cookie.expires).getTime() : 0);
                 } else {
-                    callback(
-                        null,
-                        obj.passport.user ? `system.user.${obj.passport.user}` : '',
-                        obj.cookie.expires ? new Date(obj.cookie.expires).getTime() : 0,
-                    );
+                    void UserSessionCheck.get(this.adapter)
+                        .authenticate(socket, obj.passport.user)
+                        .then(valid => {
+                            if (valid) {
+                                callback(
+                                    null,
+                                    `system.user.${obj.passport.user}`,
+                                    obj.cookie.expires ? new Date(obj.cookie.expires).getTime() : 0,
+                                );
+                                return;
+                            }
+                            if (socket._acl) {
+                                socket._acl.user = '';
+                            }
+                            callback('User is disabled');
+                        });
                 }
             });
             return;
@@ -281,7 +314,11 @@ export class SocketCommon {
 
             if (user && typeof user === 'string' && pass && typeof pass === 'string') {
                 // Authentication by user/password
-                void this._checkPasswordLogin(user, pass).then(userId => {
+                void this._checkPasswordLogin(user, pass).then(async userId => {
+                    // Remembered like a session, so that this socket ends too when the password is changed
+                    if (userId && !(await UserSessionCheck.get(this.adapter).authenticate(socket, userId))) {
+                        userId = null;
+                    }
                     if (typeof callback !== 'function') {
                         this.adapter.log.warn('[_getUserFromSocket] Invalid callback');
                     } else if (userId) {
@@ -577,6 +614,31 @@ export class SocketCommon {
     }
 
     /**
+     * End the sessions of the open sockets whose user was disabled or deleted or got a new password. Without it, such a
+     * user could go on until the access token expires.
+     */
+    async #checkUsers(): Promise<void> {
+        const list = this.getSocketsList();
+        // this could be an object or array: an array is ioBroker, an object is socket.io
+        const sockets: WebSocketClient[] = Array.isArray(list) ? [...list] : Object.values(list || {});
+
+        for (const socket of sockets) {
+            if (await UserSessionCheck.get(this.adapter).isSocketValid(socket)) {
+                continue;
+            }
+            const now = Date.now();
+            // From now on it is a socket with a token that expired long ago: everything is refused, the client is asked
+            // for a new token, and without one the socket is closed
+            socket._sessionExpiresAt = 1;
+            this.#sessionOver.set(socket, { expiredAt: 1, refusedSince: now });
+            this.adapter.log.warn(
+                `The session of ${this.#describeSocket(socket)} ends: the user was disabled or deleted, or got a new password`,
+            );
+            this.#askForNewToken(socket, now);
+        }
+    }
+
+    /**
      * Who is behind a socket, for the log: user, address and the name the client gave itself.
      *
      * @param socket Socket instance
@@ -669,7 +731,12 @@ export class SocketCommon {
                     this.server = socketClass.listen(server, socketOptions);
                 } else if (typeof socketClass.constructor === 'function') {
                     // iobroker socket
-                    this.server = new socketClass(server as Server);
+                    // Only this option is passed on: the constructor of socket.io 4 ends here too, and the other
+                    // options never reached it
+                    this.server =
+                        socketOptions?.checkOrigin === undefined
+                            ? new socketClass(server as Server)
+                            : new socketClass(server as Server, { checkOrigin: socketOptions.checkOrigin });
                 } else {
                     // socket.io 4.x
                     // @ts-expect-error socket.io v4 could be created without new
@@ -690,6 +757,13 @@ export class SocketCommon {
 
             if (this.settings.auth && this.server) {
                 this.__initAuthentication(authOptions!);
+            }
+
+            if (this.settings.auth) {
+                this.#userCheckInterval ||= setInterval(
+                    () => void this.#checkUsers(),
+                    SocketCommon.USER_CHECK_INTERVAL_MS,
+                );
             }
 
             // Enable cross-domain access
@@ -1299,6 +1373,10 @@ export class SocketCommon {
         if (this.infoTimeout) {
             clearTimeout(this.infoTimeout);
             this.infoTimeout = null;
+        }
+        if (this.#userCheckInterval) {
+            clearInterval(this.#userCheckInterval);
+            this.#userCheckInterval = null;
         }
     }
 }

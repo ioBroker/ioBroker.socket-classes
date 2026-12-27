@@ -42,6 +42,8 @@ function createAdapter(overrides) {
             }),
         ),
         getSession: record('getSession', (id, cb) => cb(null)),
+        // the user of a session is checked too
+        getForeignObjectAsync: id => Promise.resolve({ _id: id, type: 'user', common: { enabled: true } }),
         setSession: record('setSession'),
         setState: record('setState', () => Promise.resolve()),
         sendTo: record('sendTo', (...args) => lastCb(args)?.({ accepted: true })),

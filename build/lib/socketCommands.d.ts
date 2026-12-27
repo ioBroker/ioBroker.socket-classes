@@ -47,6 +47,8 @@ export declare class SocketCommands {
     static ERROR_PERMISSION: string;
     /** Commands that must be executed even when the access token of the socket has expired */
     static COMMANDS_WITHOUT_SESSION_CHECK: string[];
+    /** Commands of a socket that still has to bring an access token, i.e. of somebody who is not logged in */
+    static COMMANDS_WITHOUT_LOGIN: string[];
     static COMMANDS_PERMISSIONS: Record<string, {
         type: 'object' | 'state' | 'users' | 'other' | 'file' | '';
         operation: SocketOperation;

@@ -1,5 +1,5 @@
-const { ok, strictEqual } = require('assert');
-const { SocketCommon, SocketCommands } = require('../build/index');
+const { deepStrictEqual, ok, strictEqual } = require('assert');
+const { SocketCommon, SocketCommands, SocketCommandsAdmin } = require('../build/index');
 
 /** Transport like the iobroker ws server: unauthenticated clients are not disconnected */
 class WsSocketCommon extends SocketCommon {
@@ -12,6 +12,8 @@ function createAdapter() {
     return {
         name: 'test',
         log: { silly: () => {}, debug: () => {}, info: () => {}, warn: () => {}, error: () => {} },
+        // the user of the session is checked too
+        getForeignObjectAsync: id => Promise.resolve({ _id: id, type: 'user', common: { enabled: true } }),
     };
 }
 
@@ -76,7 +78,7 @@ describe('socketCommands applyCommands', () => {
         return handlers;
     }
 
-    it('accepts a new access token although the session has expired, and blocks other commands', () => {
+    it('accepts a new access token although the session has expired, and blocks other commands', async () => {
         const commands = createCommands({ 'a:new': { user: 'admin', aExp: Date.now() + 3_600_000 } }, false);
         const { socket } = createTokenSocket(Date.now() - 1_000);
         const handlers = attach(commands, socket);
@@ -85,8 +87,9 @@ describe('socketCommands applyCommands', () => {
         handlers.getVersion(() => (versionCalled = true));
         strictEqual(versionCalled, false, 'an ordinary command must not run on an expired session');
 
-        let answer;
-        handlers.updateTokenExpiration('new', (err, success) => (answer = { err, success }));
+        const answer = await new Promise(resolve =>
+            handlers.updateTokenExpiration('new', (err, success) => resolve({ err, success })),
+        );
         strictEqual(answer.success, true, 'the new token must be accepted');
         ok(socket._sessionExpiresAt > Date.now(), 'the session must be valid again');
         strictEqual(socket.conn.request.headers.cookie, 'access_token=new');
@@ -102,5 +105,88 @@ describe('socketCommands applyCommands', () => {
         handlers.updateTokenExpiration('other', (err, success) => (answer = { err, success }));
         strictEqual(answer.success, false);
         strictEqual(socket._sessionExpiresAt, before, 'the session must not be prolonged');
+    });
+});
+
+describe('socket without a login', () => {
+    /** Socket that the ws transport keeps open although its access token was not accepted */
+    function attach(user = '') {
+        const logs = [];
+        const adapter = createAdapter();
+        for (const level of ['debug', 'info', 'warn', 'error']) {
+            adapter.log[level] = text => logs.push([level, text]);
+        }
+        adapter.config = { thresholdValue: 200 };
+        adapter.namespace = 'admin.0';
+        adapter.sessions = [];
+        adapter.getSession = (_id, cb) => setImmediate(() => adapter.sessions.push(cb(null)));
+        adapter.getForeignObject = () => {
+            throw new Error('must not be read');
+        };
+        const commands = new SocketCommandsAdmin(adapter, () => true, undefined, {});
+        const { socket, emitted } = createTokenSocket();
+        socket._secure = true;
+        socket._acl = { user, groups: [] };
+        const handlers = {};
+        socket.on = (name, cb) => (handlers[name] = cb);
+        commands.applyCommands(socket);
+        return { handlers, emitted, logs, commands, adapter, socket };
+    }
+
+    it('writes nothing into the log', () => {
+        const { handlers, logs, emitted } = attach();
+        handlers.log('<b>text</b>', 'error');
+        handlers.error('<b>text</b>');
+        ok(!logs.some(([, text]) => text.includes('<b>')));
+        deepStrictEqual(emitted, ['permissionError', 'permissionError']);
+    });
+
+    it('gets every command refused that is not needed for the login', () => {
+        const { handlers } = attach();
+        const refused = Object.keys(handlers).filter(command => {
+            let answer;
+            if (SocketCommands.COMMANDS_WITHOUT_LOGIN.includes(command)) {
+                return false;
+            }
+            handlers[command](result => (answer = result));
+            deepStrictEqual(
+                answer,
+                command === 'sendToHost' ? { error: 'permissionError' } : 'permissionError',
+                command,
+            );
+            return true;
+        });
+        for (const command of ['encrypt', 'decrypt', 'getState', 'sendTo', 'cmdExec', 'getRatings', 'subscribe']) {
+            ok(refused.includes(command), command);
+        }
+    });
+
+    it('is asked nothing else when it can log in', () => {
+        const { handlers } = attach();
+        let version;
+        handlers.getVersion((_error, value, name) => (version = name));
+        strictEqual(version, 'test');
+    });
+
+    it('cannot end the adapter with missing arguments', async () => {
+        for (const user of ['', 'system.user.guest']) {
+            const { handlers, adapter, commands, socket } = attach(user);
+            for (const command of Object.keys(handlers)) {
+                handlers[command]();
+                handlers[command](null, null, null, null, 'no callback');
+            }
+            handlers.updateTokenExpiration('unknown');
+            handlers.updateTokenExpiration('unknown', 'no callback');
+            await new Promise(resolve => setTimeout(resolve, 20));
+            await Promise.all(adapter.sessions);
+            strictEqual(typeof socket._authPending, 'undefined');
+            commands.destroy();
+        }
+    });
+
+    it('writes an error without a text', () => {
+        const { handlers, logs } = attach('system.user.admin');
+        handlers.error();
+        ok(logs.some(([level, text]) => level === 'error' && text === 'Socket error: undefined'));
     });
 });

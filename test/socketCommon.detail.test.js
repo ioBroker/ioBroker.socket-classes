@@ -49,10 +49,17 @@ function createAdapter(overrides) {
                 calls.getForeignObject.push(id);
                 cb(null, { _id: id, type: 'state', common: {}, native: {} });
             },
-            // users with the two-factor authentication of `@iobroker/webserver`: `common` by object ID
+            // `common` of users that differ from an ordinary enabled one, by object ID; null: does not exist
             users: {},
             getForeignObjectAsync(id) {
-                return Promise.resolve({ _id: id, type: 'user', common: adapter.users[id] || {}, native: {} });
+                return Promise.resolve(
+                    adapter.users[id] === null
+                        ? null
+                        : { _id: id, type: 'user', common: { enabled: true, ...adapter.users[id] }, native: {} },
+                );
+            },
+            getForeignObjectsAsync() {
+                return Promise.resolve({});
             },
             subscribeForeignObjectsAsync(pattern) {
                 calls.subscribeForeignObjects.push(pattern);
@@ -87,6 +94,11 @@ function createAdapter(overrides) {
         overrides,
     );
     return adapter;
+}
+
+/** Let the checks of the user, which read the database, finish */
+function settle() {
+    return new Promise(resolve => setTimeout(resolve, 5));
 }
 
 /** Fake socket with the properties the transports provide */
@@ -912,7 +924,7 @@ describe('SocketCommon _initSocket', () => {
         strictEqual(typeof handlers.name, 'function', 'the name handler must be registered');
     });
 
-    it('with authentication resolves the user, stores the expiration and sends tokenInfo', () => {
+    it('with authentication resolves the user, stores the expiration and sends tokenInfo', async () => {
         const adapter = createAdapter();
         const aExp = Date.now() + 60_000;
         adapter.sessions['a:tok'] = { user: 'user1', aExp };
@@ -921,6 +933,7 @@ describe('SocketCommon _initSocket', () => {
 
         let cbCalled = 0;
         common._initSocket(socket, () => cbCalled++);
+        await settle();
 
         strictEqual(cbCalled, 1);
         strictEqual(socket._secure, true);
@@ -937,13 +950,13 @@ describe('SocketCommon _initSocket', () => {
 
         common._initSocket(socket);
         // the password login reads the user object (two-factor authentication) before it answers
-        await new Promise(resolve => setImmediate(resolve));
+        await settle();
 
         deepStrictEqual(adapter.calls.calculatePermissions, ['system.user.admin']);
         ok(!emittedNames(emitted).includes('tokenInfo'), 'no tokenInfo without expiration');
     });
 
-    it('applies the white list to the ACL of the authenticated user', () => {
+    it('applies the white list to the ACL of the authenticated user', async () => {
         const adapter = createAdapter();
         adapter.sessions['a:tok'] = { user: 'admin', aExp: Date.now() + 60_000 };
         const common = createCommon(
@@ -962,6 +975,7 @@ describe('SocketCommon _initSocket', () => {
         );
         const { socket } = createSocket({ requestQuery: { token: 'tok' } });
         common._initSocket(socket);
+        await settle();
 
         strictEqual(socket._acl.user, 'system.user.admin');
         strictEqual(socket._acl.object.write, false);
@@ -1279,8 +1293,9 @@ describe('SocketCommon start', () => {
     function createServerClass() {
         const instances = [];
         class FakeServer {
-            constructor(server) {
+            constructor(server, options) {
                 this.httpServer = server;
+                this.options = options;
                 this.handlers = {};
                 this.sockets = { sockets: [] };
                 instances.push(this);
@@ -1298,6 +1313,23 @@ describe('SocketCommon start', () => {
     it('throws without server', () => {
         const common = new WsSocketCommon({}, createAdapter());
         throws(() => common.start(null), /Server cannot be empty/);
+    });
+
+    it('passes only the option "checkOrigin" to the web socket server', () => {
+        const { FakeServer, instances } = createServerClass();
+        const start = socketOptions => {
+            const common = new WsSocketCommon({ noInfoConnected: true }, createAdapter());
+            common.start({}, FakeServer, undefined, socketOptions);
+            common.close();
+            return instances[instances.length - 1].options;
+        };
+
+        deepStrictEqual(start({ checkOrigin: ['https://a.b'] }), { checkOrigin: ['https://a.b'] });
+        // an empty list checks too
+        deepStrictEqual(start({ checkOrigin: [], pingInterval: 1000 }), { checkOrigin: [] });
+        strictEqual(start({ checkOrigin: undefined }), undefined);
+        strictEqual(start({ pingInterval: 1000, cors: { origin: '*' } }), undefined);
+        strictEqual(start(), undefined);
     });
 
     it('creates the server once, handles connections and custom ws routes', () => {
@@ -1437,7 +1469,7 @@ describe('SocketCommon start', () => {
         common.close();
     }).timeout(3000);
 
-    it('in server mode with auth, re-checks the access token in the store and resolves pending authentication', () => {
+    it('in server mode with auth, re-checks the access token in the store and resolves pending authentication', async () => {
         const adapter = createAdapter();
         class StoreCommon extends WsSocketCommon {
             __initAuthentication() {
@@ -1453,6 +1485,7 @@ describe('SocketCommon start', () => {
         let pending;
         socket._authPending = (authenticated, used) => (pending = { authenticated, used });
         instances[0].handlers.connection(socket);
+        await settle();
         deepStrictEqual(pending, { authenticated: true, used: true });
         strictEqual(socket._authPending, undefined);
         ok(!emittedNames(emitted).includes(SocketCommon.COMMAND_RE_AUTHENTICATE));
@@ -1460,7 +1493,7 @@ describe('SocketCommon start', () => {
         common.close();
     });
 
-    it('in server mode with auth, asks for re-authentication if the store does not know the token', () => {
+    it('in server mode with auth, asks for re-authentication if the store does not know the token', async () => {
         const adapter = createAdapter();
         class StoreCommon extends DisconnectingSocketCommon {
             __initAuthentication() {
@@ -1475,6 +1508,7 @@ describe('SocketCommon start', () => {
         adapter.sessions['a:revoked'] = { user: 'admin', aExp: Date.now() + 60_000 };
         const { socket, emitted, calls } = createSocket({ headers: { cookie: 'access_token=revoked' } });
         instances[0].handlers.connection(socket);
+        await settle();
 
         strictEqual(socket._acl.user, '');
         ok(emittedNames(emitted).includes(SocketCommon.COMMAND_RE_AUTHENTICATE));
@@ -1483,7 +1517,7 @@ describe('SocketCommon start', () => {
         common.close();
     });
 
-    it('in server mode with auth, validates a legacy session id', () => {
+    it('in server mode with auth, validates a legacy session id', async () => {
         const adapter = createAdapter();
         class StoreCommon extends WsSocketCommon {
             __initAuthentication() {
@@ -1500,6 +1534,7 @@ describe('SocketCommon start', () => {
         const { socket, emitted } = createSocket({ sessionID: 'sess1', headers: { cookie: 'connect.sid=x' } });
         socket._testSessionId = 'sess1';
         instances[0].handlers.connection(socket);
+        await settle();
 
         strictEqual(socket._sessionID, 'sess1');
         strictEqual(socket._acl.user, 'system.user.admin');

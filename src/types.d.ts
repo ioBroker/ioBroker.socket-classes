@@ -25,6 +25,8 @@ export interface InternalStorageToken {
     rExp: number;
     /** User ID */
     user: string;
+    /** Mark of the password at the login, see `userSession.ts`. Sessions of older versions have none */
+    passwordMark?: string;
 }
 
 export type PermissionCommands =

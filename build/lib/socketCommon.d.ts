@@ -63,8 +63,13 @@ export interface SocketIoOptions {
         cookiePath: string;
     };
     maxHttpBufferSize?: number;
-    pingInterval: number;
-    pingTimeout: number;
+    pingInterval?: number;
+    pingTimeout?: number;
+    /**
+     * Only for `@iobroker/ws-server`: refuse web pages of other hosts. `true` allows only pages from the host name the
+     * server is reached at, a list additionally these origins or host names.
+     */
+    checkOrigin?: boolean | string[];
     cors?: {
         origin: string;
         allowedHeaders: string[];
@@ -93,6 +98,8 @@ export declare class SocketCommon {
      * access token cookie as it is now, which the admin page has renewed in the meantime.
      */
     static EXPIRED_SESSION_CLOSE_MS: number;
+    /** How often the open sockets are checked for users that were disabled or got a new password */
+    static USER_CHECK_INTERVAL_MS: number;
     /** Wrong passwords of a user that are free; after them the login of this user is blocked for a while */
     static LOGIN_FREE_ERRORS: number;
     /** Wrong passwords of a user are forgotten after this time without a new one */

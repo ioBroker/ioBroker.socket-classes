@@ -1273,6 +1273,22 @@ describe('SocketCommands misc commands', () => {
             'deleteDiskFile',
             'readDiskDir',
             'moveInstance',
+            'shell',
+            'readBaseSettings',
+            'writeBaseSettings',
+            'restartController',
+            'upgradeController',
+            'upgradeAdapterWithWebserver',
+            'upgradeOsPackages',
+            'upgradeOs',
+            'rebootSystem',
+            'updateDockerImage',
+            'getLogFile',
+            'readDirAsZip',
+            'upload',
+            'updateLicenses',
+            'multihostPair',
+            'aCommandOfTheFuture',
         ]) {
             it(`requires other.execute for the protected command "${command}"`, async () => {
                 const acl = noRights();
@@ -1289,31 +1305,15 @@ describe('SocketCommands misc commands', () => {
             });
         }
 
-        it('requires other.execute for upgradeAdapterWithWebserver from a file only', async () => {
+        it('allows the commands that the tabs of admin need with other.sendto only', async () => {
             const acl = noRights();
             acl.other.sendto = true;
-            const { handlers, calls, logs } = setup(acl);
-            const upgrade = { version: '8.3.29', adapterName: 'admin', port: 8081 };
-
-            // a version of the repository, as before
-            await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', upgrade);
-            strictEqual(callsOf(calls, 'sendToHost').length, 1);
-
-            // a file: the host would run its code
-            const [result] = await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', {
-                ...upgrade,
-                url: '/tmp/iobroker.admin-8.3.29.tgz',
-            });
-            deepStrictEqual(result, { error: SocketCommands.ERROR_PERMISSION });
-            strictEqual(callsOf(calls, 'sendToHost').length, 1);
-            ok(logs.warn.some(t => t.includes('cmdExec') && t.includes('"other"."execute"')));
-
-            acl.other.execute = true;
-            await call(handlers, 'sendToHost', 'h1', 'upgradeAdapterWithWebserver', {
-                ...upgrade,
-                url: '/tmp/iobroker.admin-8.3.29.tgz',
-            });
-            strictEqual(callsOf(calls, 'sendToHost').length, 2);
+            const { handlers, calls } = setup(acl);
+            const commands = ['getRepository', 'getInstalled', 'getHostInfoShort', 'getLogs', 'searchLogs', 'getNotifications'];
+            for (const command of commands) {
+                await call(handlers, 'sendToHost', 'h1', command, null);
+            }
+            strictEqual(callsOf(calls, 'sendToHost').length, commands.length);
         });
 
         it('sends a small writeDirAsZip to the host', async () => {

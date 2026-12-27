@@ -1158,7 +1158,10 @@ describe('SocketCommands', () => {
 
     describe('updateTokenExpiration', () => {
         function tokenAdapter(tokens) {
-            return createAdapter({ getSession: (id, cb) => cb(tokens[id] || null) });
+            return createAdapter({
+                getSession: (id, cb) => cb(tokens[id] || null),
+                getForeignObjectAsync: id => Promise.resolve({ _id: id, type: 'user', common: { enabled: true } }),
+            });
         }
 
         it('rejects an empty token', async () => {

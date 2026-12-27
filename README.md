@@ -187,9 +187,9 @@ After the access token is updated, this command must be called to update the ses
 * `accessToken` *string*: New access token
 * `callback` *(error: string | undefined | null, success?: boolean) => void) => void*: Callback `(error: string | undefined | null, success?: boolean) => void`
 
-#### <a name="error_w"></a>`error(error)`
+#### <a name="error_w"></a>`error(error?)`
 Write error into ioBroker log
-* `error` *Error | string*: Error object or error text
+* `error?` *Error | string*: Error object or error text
 
 #### <a name="log_w"></a>`log(text, level)`
 Write log entry into ioBroker log
@@ -228,6 +228,7 @@ Needs the permission `other.sendto`, except for `checkLicense` to `vis.N` or `vi
 
 #### <a name="sendtohost_w"></a>`sendToHost(host, command, message, callback)`
 Send a message to the specific host.
+Needs the permission `other.sendto` for commands that only read information, like `getRepository`, `getInstalled`, `getHostInfo` or `getLogs`, and `other.execute` for all others.
 Host can answer to the following commands: `cmdExec, getRepository, getInstalled, getInstalledAdapter, getVersion, getDiagData, getLocationOnDisk, getDevList, getLogs, getHostInfo, delLogs, readDirAsZip, writeDirAsZip, readObjectsAsZip, writeObjectsAsZip, checkLogging, updateMultihost, readDiskDir, moveInstance`.
 * `host` *string*: Host name. With or without 'system.host.' prefix
 * `command` * 'shell' | 'cmdExec' | 'getRepository' | 'getInstalled' | 'getInstalledAdapter' | 'getVersion' | 'getDiagData' | 'getLocationOnDisk' | 'getDevList' | 'getLogs' | 'getLogFile' | 'getLogFiles' | 'getHostInfo' | 'getHostInfoShort' | 'delLogs' | 'readDirAsZip' | 'writeDirAsZip' | 'readObjectsAsZip' | 'writeObjectsAsZip' | 'checkLogging' | 'updateMultihost' | 'upgradeController' | 'upgradeAdapterWithWebserver' | 'getInterfaces' | 'upload' | 'rebuildAdapter' | 'readBaseSettings' | 'writeBaseSettings' | 'addNotification' | 'clearNotifications' | 'getNotifications' | 'updateLicenses' | 'upgradeOsPackages' | 'restartController' | 'sendToSentry' | 'readDiskFile' | 'deleteDiskFile' | 'readDiskDir' | 'moveInstance'*: Host command
@@ -238,9 +239,9 @@ Host can answer to the following commands: `cmdExec, getRepository, getInstalled
 Ask server is authentication enabled, and if the user authenticated
 * `callback` *(isUserAuthenticated: boolean | Error | string, isAuthenticationUsed: boolean) => void) => void*: callback `(isUserAuthenticated: boolean | Error | string, isAuthenticationUsed: boolean) => void`
 
-#### <a name="logout_w"></a>`logout(callback)`
+#### <a name="logout_w"></a>`logout(callback?)`
 Logout user
-* `callback` *ioBroker.ErrorCallback*: callback `(error?: Error) => void`
+* `callback?` *ioBroker.ErrorCallback*: callback `(error?: Error) => void`
 
 #### <a name="listpermissions_w"></a>`listPermissions(callback)`
 List commands and permissions
@@ -598,9 +599,9 @@ After the access token is updated, this command must be called to update the ses
 * `accessToken` *string*: New access token
 * `callback` *(error: string | undefined | null, success?: boolean) => void) => void*: Callback `(error: string | undefined | null, success?: boolean) => void`
 
-#### <a name="error_a"></a>`error(error)`
+#### <a name="error_a"></a>`error(error?)`
 Write error into ioBroker log
-* `error` *Error | string*: Error object or error text
+* `error?` *Error | string*: Error object or error text
 
 #### <a name="log_a"></a>`log(text, level)`
 Write log entry into ioBroker log
@@ -639,6 +640,7 @@ Needs the permission `other.sendto`, except for `checkLicense` to `vis.N` or `vi
 
 #### <a name="sendtohost_a"></a>`sendToHost(host, command, message, callback)`
 Send a message to the specific host.
+Needs the permission `other.sendto` for commands that only read information, like `getRepository`, `getInstalled`, `getHostInfo` or `getLogs`, and `other.execute` for all others.
 Host can answer to the following commands: `cmdExec, getRepository, getInstalled, getInstalledAdapter, getVersion, getDiagData, getLocationOnDisk, getDevList, getLogs, getHostInfo, delLogs, readDirAsZip, writeDirAsZip, readObjectsAsZip, writeObjectsAsZip, checkLogging, updateMultihost, readDiskDir, moveInstance`.
 * `host` *string*: Host name. With or without 'system.host.' prefix
 * `command` * 'shell' | 'cmdExec' | 'getRepository' | 'getInstalled' | 'getInstalledAdapter' | 'getVersion' | 'getDiagData' | 'getLocationOnDisk' | 'getDevList' | 'getLogs' | 'getLogFile' | 'getLogFiles' | 'getHostInfo' | 'getHostInfoShort' | 'delLogs' | 'readDirAsZip' | 'writeDirAsZip' | 'readObjectsAsZip' | 'writeObjectsAsZip' | 'checkLogging' | 'updateMultihost' | 'upgradeController' | 'upgradeAdapterWithWebserver' | 'getInterfaces' | 'upload' | 'rebuildAdapter' | 'readBaseSettings' | 'writeBaseSettings' | 'addNotification' | 'clearNotifications' | 'getNotifications' | 'updateLicenses' | 'upgradeOsPackages' | 'restartController' | 'sendToSentry' | 'readDiskFile' | 'deleteDiskFile' | 'readDiskDir' | 'moveInstance'*: Host command
@@ -649,9 +651,9 @@ Host can answer to the following commands: `cmdExec, getRepository, getInstalled
 Ask server is authentication enabled, and if the user authenticated
 * `callback` *(isUserAuthenticated: boolean | Error | string, isAuthenticationUsed: boolean) => void) => void*: callback `(isUserAuthenticated: boolean | Error | string, isAuthenticationUsed: boolean) => void`
 
-#### <a name="logout_a"></a>`logout(callback)`
+#### <a name="logout_a"></a>`logout(callback?)`
 Logout user
-* `callback` *ioBroker.ErrorCallback*: callback `(error?: Error) => void`
+* `callback?` *ioBroker.ErrorCallback*: callback `(error?: Error) => void`
 
 #### <a name="listpermissions_a"></a>`listPermissions(callback)`
 List commands and permissions
@@ -1079,6 +1081,10 @@ Unsubscribe from file changes in ioBroker DB
 	### **WORK IN PROGRESS**
 -->
 ### **WORK IN PROGRESS**
+- (@GermanBluefox) `sendToHost` needs the permission `other.execute` for all commands that do more than read information
+- (@GermanBluefox) Improved the check of the login and of the arguments of the commands
+- (@GermanBluefox) Sockets end when the user is disabled or deleted or gets a new password
+- (@GermanBluefox) Added: the socket option `checkOrigin` is passed on to `@iobroker/ws-server`
 - (@AlanSRU) A failed write of `info.connected` no longer ends the adapter with an unhandled rejection, e.g. at a Redis Sentinel failover with js-controller 8
 
 ### 2.13.3 (2026-12-19)
