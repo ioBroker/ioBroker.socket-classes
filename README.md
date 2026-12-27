@@ -1080,7 +1080,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.14.0 (2026-12-27)
 - (@GermanBluefox) `sendToHost` needs the permission `other.execute` for all commands that do more than read information
 - (@GermanBluefox) Improved the check of the login and of the arguments of the commands
 - (@GermanBluefox) Sockets end when the user is disabled or deleted or gets a new password
