@@ -2382,6 +2382,27 @@ describe('SocketCommandsAdmin', () => {
             strictEqual(all['system.config'].native.secret, 'S3cr3t');
         });
 
+        it('getAllObjects gives users and groups only to who may read users, and everybody the own user', async () => {
+            const acl = { owner: ADMIN, ownerGroup: 'system.group.administrator', object: 0x644 };
+            const all = {};
+            // one of them has no rights of its own: such an object is given to everybody otherwise
+            for (const id of ['system.user.admin', 'system.user.guest', 'system.group.user', 'a.0.b']) {
+                all[id] = { _id: id, common: { password: 'hash' }, ...(id === 'system.user.admin' ? {} : { acl }) };
+            }
+            const cached = create({}, all).commands;
+            const rows = Object.values(all).map(doc => ({ id: doc._id, doc }));
+            const fromDatabase = create({ getObjectList: (_params, _options, cb) => cb(null, { rows }) }).commands;
+
+            for (const commands of [cached, fromDatabase]) {
+                const read = async socket => Object.keys((await call(commands, 'getAllObjects', socket))[1]).sort();
+                const list = { object: { list: true } };
+
+                deepStrictEqual(await read(createSocket(userAcl(list)).socket), ['a.0.b', 'system.user.guest']);
+                strictEqual((await read(createSocket(userAcl({ ...list, users: { read: true } })).socket)).length, 4);
+                strictEqual((await read(createSocket().socket)).length, 4);
+            }
+        });
+
         it('getAllObjects delivers the whole cache to a member of the administrator group', async () => {
             const { commands } = create({}, objects);
             const { socket } = createSocket(userAcl({ object: { list: true } }, ['system.group.administrator']));

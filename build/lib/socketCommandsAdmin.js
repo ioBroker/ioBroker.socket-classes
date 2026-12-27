@@ -1084,6 +1084,19 @@ class SocketCommandsAdmin extends socketCommands_1.SocketCommands {
         }
         return true;
     }
+    /**
+     * Whether a user without administrator rights may read this object as far as it is a user or a group:
+     * these need the right to read users in addition, as they contain the password hash. Everybody may read
+     * the own user. The database decides the same way, but the objects in memory do not pass it.
+     *
+     * @param id the ID of the object
+     * @param acl the rights of the connection
+     */
+    static #checkUsersRight(id, acl) {
+        // the types do not know this right, but the controller delivers it
+        const users = acl.users;
+        return (!id.startsWith('system.user.') && !id.startsWith('system.group.')) || id === acl.user || !!users?.read;
+    }
     #getAllObjects(socket, callback) {
         if (typeof callback !== 'function') {
             return this.adapter.log.warn('[#getAllObjects] Invalid callback');
@@ -1096,6 +1109,7 @@ class SocketCommandsAdmin extends socketCommands_1.SocketCommands {
                     const result = {};
                     for (const id in this.objects) {
                         if (Object.prototype.hasOwnProperty.call(this.objects, id) &&
+                            _a.#checkUsersRight(id, socket._acl) &&
                             _a.#checkObject(this.objects[id], socket._acl, ACL_READ /* 'read' */)) {
                             result[id] = socketCommands_1.SocketCommands.objectFor(socket, id, this.objects[id]);
                         }
@@ -1116,7 +1130,8 @@ class SocketCommandsAdmin extends socketCommands_1.SocketCommands {
                             socket._acl?.user !== 'system.user.admin' &&
                             !socket._acl.groups.includes('system.group.administrator')) {
                             for (let i = 0; i < rows.length; i++) {
-                                if (_a.#checkObject(rows[i].doc, socket._acl, ACL_READ)) {
+                                if (_a.#checkUsersRight(rows[i].doc._id, socket._acl) &&
+                                    _a.#checkObject(rows[i].doc, socket._acl, ACL_READ)) {
                                     objects[rows[i].doc._id] = rows[i].doc;
                                 }
                             }

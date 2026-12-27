@@ -1083,6 +1083,7 @@ Unsubscribe from file changes in ioBroker DB
 ### **WORK IN PROGRESS**
 - (@GermanBluefox) Users without administrator rights get the changes of objects again, the server asked for their rights in an endless loop
 - (@GermanBluefox) `system.config` is given to users without administrator rights without the internal settings
+- (@GermanBluefox) The list of all objects contains users and groups only for users with the right to read users
 
 ### 2.14.0 (2026-12-27)
 - (@GermanBluefox) `sendToHost` needs the permission `other.execute` for all commands that do more than read information
