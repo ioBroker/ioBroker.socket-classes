@@ -1210,17 +1210,22 @@ class SocketCommandsAdmin extends socketCommands_1.SocketCommands {
         };
         /**
          * #DOCUMENTATION users
-         * Change user password.
+         * Change user password. A logged-in user may always change the own password if `user` is the full ID. Everything else needs the permission `users.write`.
          *
          * @param socket - WebSocket client instance
-         * @param user - User name, e.g., `benjamin`
+         * @param user - User name or ID, e.g., `benjamin` or `system.user.benjamin`
          * @param pass - New password
          * @param callback - Callback function `(error: string | null) => void`
          */
         this.commands.changePassword = (socket, user, pass, callback) => {
-            if (user === socket._acl?.user || this._checkPermissions(socket, 'changePassword', callback, user)) {
+            // Without the login, everybody who opens the page is the default user (`_secure` is not set), and nobody may
+            // take over this user by setting a password
+            const isOwnPassword = !!user && !!socket._secure && user === socket._acl?.user;
+            if (isOwnPassword || this._checkPermissions(socket, 'changePassword', callback, user)) {
                 try {
-                    void this.adapter.setPassword(user, pass, { user: socket._acl?.user }, (error, ...args) => socketCommands_1.SocketCommands._fixCallback(callback, error, ...args));
+                    // the user normally has no right to write users, not even the own one, so it is written without the user
+                    const options = isOwnPassword ? {} : { user: socket._acl?.user };
+                    void this.adapter.setPassword(user, pass, options, (error, ...args) => socketCommands_1.SocketCommands._fixCallback(callback, error, ...args));
                 }
                 catch (error) {
                     this.adapter.log.error(`[_changePassword] ERROR: ${error.toString()}`);
