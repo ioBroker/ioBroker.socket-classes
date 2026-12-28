@@ -1080,7 +1080,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.14.3 (2026-12-28)
 - (@GermanBluefox) Logged-in users can change their own password without the right to write users: the command `changePassword` reported success, but the controller did not save it
 - (@GermanBluefox) Without the login, the password of the default user can be changed only with the right to write users
 
