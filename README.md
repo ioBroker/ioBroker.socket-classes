@@ -1080,7 +1080,7 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
-### **WORK IN PROGRESS**
+### 2.14.2 (2026-12-28)
 - (@GermanBluefox) User objects are given to users without administrator rights without the internal settings
 
 ### 2.14.1 (2026-12-27)
