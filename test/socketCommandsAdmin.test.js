@@ -501,9 +501,36 @@ describe('SocketCommandsAdmin', () => {
             deepStrictEqual(calls.setPassword[0][2], { user: ADMIN });
         });
 
-        it('lets a user change his own password without "users.write" right', async () => {
+        it('lets a logged-in user change his own password without "users.write" right', async () => {
             const { commands, calls } = create();
             const { socket } = createSocket(userAcl());
+            socket._secure = true;
+
+            const [error] = await call(commands, 'changePassword', socket, 'system.user.guest', 'newPass');
+
+            strictEqual(error, null);
+            strictEqual(calls.setPassword[0][0], 'system.user.guest');
+            // with the user the controller would refuse to write the user object
+            deepStrictEqual(calls.setPassword[0][2], {});
+        });
+
+        it('does not let a visitor without login change the password of the default user', async () => {
+            const { commands, calls } = create();
+            // `_secure` of @iobroker/ws-server is false, socket.io does not have it
+            for (const secure of [false, undefined]) {
+                const { socket } = createSocket(userAcl());
+                socket._secure = secure;
+
+                const [error] = await call(commands, 'changePassword', socket, 'system.user.guest', 'hacked');
+
+                strictEqual(error, ERROR_PERMISSION);
+            }
+            strictEqual(calls.setPassword, undefined);
+        });
+
+        it('checks the rights of the default user with "users.write" in the controller too', async () => {
+            const { commands, calls } = create();
+            const { socket } = createSocket(userAcl({ users: { write: true } }));
 
             const [error] = await call(commands, 'changePassword', socket, 'system.user.guest', 'newPass');
 
@@ -511,9 +538,21 @@ describe('SocketCommandsAdmin', () => {
             deepStrictEqual(calls.setPassword[0][2], { user: 'system.user.guest' });
         });
 
+        it('does not let a socket without user change a password', async () => {
+            const { commands, calls } = create();
+            const { socket } = createSocket({ user: '', groups: [] });
+            socket._secure = true;
+
+            const [error] = await call(commands, 'changePassword', socket, '', 'hacked');
+
+            strictEqual(error, ERROR_PERMISSION);
+            strictEqual(calls.setPassword, undefined);
+        });
+
         it('does not let a user change the password of somebody else', async () => {
             const { commands, calls } = create();
             const { socket } = createSocket(userAcl());
+            socket._secure = true;
 
             const [error] = await call(commands, 'changePassword', socket, 'admin', 'hacked');
 

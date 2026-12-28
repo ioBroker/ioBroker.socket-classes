@@ -897,8 +897,8 @@ Delete an existing group. Administrator group cannot be deleted.
 * `callback?` *(error: string | null | Error | undefined) => void*: - Callback function `(error: string | null) => void`
 
 #### <a name="changepassword_a"></a>`changePassword(user, pass, callback?)`
-Change user password.
-* `user` *string*: - User name, e.g., `benjamin`
+Change user password. A logged-in user may always change the own password if `user` is the full ID. Everything else needs the permission `users.write`.
+* `user` *string*: - User name or ID, e.g., `benjamin` or `system.user.benjamin`
 * `pass` *string*: - New password
 * `callback?` *(error: string | null | Error | undefined) => void*: - Callback function `(error: string | null) => void`
 
@@ -1080,6 +1080,10 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) Logged-in users can change their own password without the right to write users: the command `changePassword` reported success, but the controller did not save it
+- (@GermanBluefox) Without the login, the password of the default user can be changed only with the right to write users
+
 ### 2.14.2 (2026-12-28)
 - (@GermanBluefox) User objects are given to users without administrator rights without the internal settings
 
