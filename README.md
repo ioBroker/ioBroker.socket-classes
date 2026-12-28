@@ -1080,6 +1080,9 @@ Unsubscribe from file changes in ioBroker DB
 	Placeholder for the next version (at the beginning of the line):
 	### **WORK IN PROGRESS**
 -->
+### **WORK IN PROGRESS**
+- (@GermanBluefox) User objects are given to users without administrator rights without the internal settings
+
 ### 2.14.1 (2026-12-27)
 - (@GermanBluefox) Users without administrator rights get the changes of objects again, the server asked for their rights in an endless loop
 - (@GermanBluefox) `system.config` is given to users without administrator rights without the internal settings

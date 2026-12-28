@@ -546,8 +546,8 @@ export class SocketCommands {
     }
 
     /**
-     * The object as this connection may see it: `system.config` without the secret of the system, if the
-     * user is no administrator.
+     * The object as this connection may see it, if the user is no administrator: `system.config` without the
+     * secret of the system, and users without the password hash.
      *
      * The database does the same where an object is read for a user. Events and the objects that the
      * admin keeps in memory do not pass it, so they need it here. The object belongs to all connections,
@@ -562,12 +562,57 @@ export class SocketCommands {
         id: string,
         obj: T,
     ): T {
-        if (id !== 'system.config' || obj?.native?.secret === undefined || SocketCommands.#seesEverything(socket)) {
+        if (id === 'system.config' && obj?.native?.secret !== undefined && !SocketCommands.#seesEverything(socket)) {
+            const native = { ...obj.native };
+            delete native.secret;
+            return { ...obj, native };
+        }
+        if (SocketCommands.#hasPassword(id, obj) && !SocketCommands.#seesEverything(socket)) {
+            const common: Record<string, any> = { ...obj!.common };
+            delete common.password;
+            return { ...obj, common };
+        }
+        return obj;
+    }
+
+    /**
+     * Whether this is a user with a password hash
+     *
+     * @param id the ID of the object
+     * @param obj the object
+     */
+    static #hasPassword(id: string, obj: ioBroker.Object | null | undefined): boolean {
+        return !!id?.startsWith('system.user.') && (obj as ioBroker.UserObject)?.common?.password !== undefined;
+    }
+
+    /**
+     * The object to write for this connection. A user without administrator rights gets the users without the
+     * password hash, so the stored one is taken over, otherwise the user had no password after the write.
+     * Newer controllers do this themselves and do not deliver the hash here.
+     *
+     * @param socket the connection the object comes from
+     * @param id the ID of the object
+     * @param obj the object to write
+     */
+    async #objectToWrite(socket: WebSocketClient, id: string, obj: ioBroker.Object): Promise<ioBroker.Object> {
+        if (
+            !id?.startsWith('system.user.') ||
+            !obj ||
+            SocketCommands.#hasPassword(id, obj) ||
+            SocketCommands.#seesEverything(socket)
+        ) {
             return obj;
         }
-        const native = { ...obj.native };
-        delete native.secret;
-        return { ...obj, native };
+        const stored = await this.adapter
+            .getForeignObjectAsync(id, { user: socket._acl?.user })
+            // the write checks the rights itself
+            .catch(() => null);
+        return SocketCommands.#hasPassword(id, stored)
+            ? ({
+                  ...obj,
+                  common: { ...obj.common, password: (stored as ioBroker.UserObject).common.password },
+              } as ioBroker.Object)
+            : obj;
     }
 
     /**
@@ -3201,13 +3246,23 @@ export class SocketCommands {
             callback: (error: string | null | Error | undefined) => void,
         ): void => {
             if (this._checkPermissions(socket, 'setObject', callback, id)) {
-                try {
-                    void this.adapter.setForeignObject(id, obj, { user: socket._acl?.user }, (error, ...args): void =>
-                        SocketCommands._fixCallback(callback, error, ...args),
-                    );
-                } catch (error) {
-                    this.adapter.log.error(`[setObject] ERROR: ${error.toString()}`);
-                    SocketCommands._fixCallback(callback, error);
+                const write = (toWrite: ioBroker.Object): void => {
+                    try {
+                        void this.adapter.setForeignObject(
+                            id,
+                            toWrite,
+                            { user: socket._acl?.user },
+                            (error, ...args): void => SocketCommands._fixCallback(callback, error, ...args),
+                        );
+                    } catch (error) {
+                        this.adapter.log.error(`[setObject] ERROR: ${error.toString()}`);
+                        SocketCommands._fixCallback(callback, error);
+                    }
+                };
+                if (id?.startsWith('system.user.')) {
+                    void this.#objectToWrite(socket, id, obj).then(write);
+                } else {
+                    write(obj);
                 }
             }
         };

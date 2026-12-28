@@ -626,6 +626,27 @@ describe('SocketAdmin', () => {
             strictEqual(administrator.emitted[0][2].native.secret, 'S3cr3t');
         });
 
+        it('objectChange gives the password hash of users only to administrators', async () => {
+            const id = 'system.user.max';
+            const { admin, server } = createStarted(
+                {},
+                {
+                    getForeignObject: (_id, options, cb) => setImmediate(cb, null, {}),
+                },
+            );
+            const administrator = subscribedSocket('objectChange', id, /^system\.user\.max$/);
+            const user = subscribedSocket('objectChange', id, /^system\.user\.max$/);
+            user.socket._acl = { user: 'system.user.guest', groups: ['system.group.user'] };
+            server.sockets.sockets.push(user.socket, administrator.socket);
+            const obj = { _id: id, common: { name: 'Max', password: 'hash' } };
+
+            admin.objectChange(id, obj);
+            await new Promise(resolve => setTimeout(resolve, 20));
+
+            deepStrictEqual(user.emitted[0][2], { _id: id, common: { name: 'Max' } });
+            strictEqual(administrator.emitted[0][2].common.password, 'hash');
+        });
+
         it('objectChange asks once per event for the rights of a user and delivers it', async () => {
             let asked = 0;
             const { admin, server } = createStarted(

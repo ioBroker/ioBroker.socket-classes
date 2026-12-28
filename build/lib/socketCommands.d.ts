@@ -79,8 +79,8 @@ export declare class SocketCommands {
     static _fixCallback(callback: SocketCallback | null | undefined, error: string | Error | null | undefined, ...args: any[]): void;
     _checkPermissions(socket: WebSocketClient, command: PermissionCommands, callback: ((error: string | null, ...args: any[]) => void) | undefined, ...args: any[]): boolean;
     /**
-     * The object as this connection may see it: `system.config` without the secret of the system, if the
-     * user is no administrator.
+     * The object as this connection may see it, if the user is no administrator: `system.config` without the
+     * secret of the system, and users without the password hash.
      *
      * The database does the same where an object is read for a user. Events and the objects that the
      * admin keeps in memory do not pass it, so they need it here. The object belongs to all connections,

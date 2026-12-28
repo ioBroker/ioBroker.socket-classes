@@ -2382,6 +2382,43 @@ describe('SocketCommandsAdmin', () => {
             strictEqual(all['system.config'].native.secret, 'S3cr3t');
         });
 
+        it('getAllObjects gives the password hash of users only to administrators', async () => {
+            const user = { _id: 'system.user.max', common: { name: 'Max', password: 'hash' } };
+            const { commands } = create({}, { [user._id]: user });
+
+            const { socket } = createSocket(userAcl({ object: { list: true }, users: { read: true } }));
+            const [, limited] = await call(commands, 'getAllObjects', socket);
+            const [, all] = await call(commands, 'getAllObjects', createSocket().socket);
+
+            deepStrictEqual(limited[user._id], { ...user, common: { name: 'Max' } });
+            strictEqual(all[user._id].common.password, 'hash');
+        });
+
+        it('setObject keeps the password hash of a user that was read without it', async () => {
+            const id = 'system.user.max';
+            const written = [];
+            const stored = { _id: id, common: { name: 'Max', password: 'hash' } };
+            const { commands } = create({
+                getForeignObjectAsync: () => Promise.resolve(stored),
+                setForeignObject: (_id, obj, _options, cb) => {
+                    written.push(obj);
+                    cb(null);
+                },
+            });
+            const { socket } = createSocket(userAcl({ object: { write: true }, users: { read: true, write: true } }));
+
+            await call(commands, 'setObject', socket, id, { _id: id, common: { name: 'New' } });
+            await call(commands, 'setObject', socket, id, { _id: id, common: { name: 'New', password: 'other' } });
+            // an administrator sees the hash and may remove it
+            await call(commands, 'setObject', createSocket().socket, id, { _id: id, common: { name: 'New' } });
+            await call(commands, 'setObject', socket, 'a.0.b', { _id: 'a.0.b', common: { name: 'New' } });
+
+            deepStrictEqual(
+                written.map(({ common }) => common.password),
+                ['hash', 'other', undefined, undefined],
+            );
+        });
+
         it('getAllObjects gives users and groups only to who may read users, and everybody the own user', async () => {
             const acl = { owner: ADMIN, ownerGroup: 'system.group.administrator', object: 0x644 };
             const all = {};
